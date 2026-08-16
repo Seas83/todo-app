@@ -345,9 +345,9 @@ else:
     try:
         users_activity_res = supabase.table("users").select("username, login_count, last_login").execute()
         if users_activity_res.data:
-            st.markdown(f"**👥 {'نشاط دخول الموظفين' if is_ar else 'Employees Activity Log'}**")
+            st.markdown(f"**👥 {'نشاط الدخول' if is_ar else 'Activity Log'}**")
             
-            th_user = "الموظف" if is_ar else "Employee"
+            th_user = "الاسم" if is_ar else "Name"
             th_count = "مرات الدخول" if is_ar else "Logins"
             th_last = "آخر ظهور" if is_ar else "Last Login"
 
@@ -389,11 +389,11 @@ else:
     except:
         current_instructions = "- متابعة المهام بانتظام."
 
-    st.markdown("### 📌 Instructions / الأوامر والتعليمات" if not is_ar else "### 📌 الأوامر والتعليمات")
+    st.markdown("### 📌الأوامر والتعليمات" if not is_ar else "### 📌 الأوامر والتعليمات")
     
     if is_admin:
         with st.form("update_instructions_form"):
-            updated_text = st.text_area("Edit Instructions / تعديل التعليمات:", value=current_instructions, height=90)
+            updated_text = st.text_area("تعديل التعليمات:", value=current_instructions, height=90)
             update_btn = st.form_submit_button("Save Instructions / حفظ التعليمات")
             if update_btn:
                 try:
