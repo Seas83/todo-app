@@ -53,6 +53,26 @@ hide_and_center_style = f"""
         direction: {direction} !important;
         text-align: {text_align} !important;
     }}
+
+    /* جدول مصغر وأنيق لنشاط الموظفين */
+    .mini-table {{
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+        margin: 5px 0;
+    }}
+    .mini-table th {{
+        background-color: #f0f2f6;
+        color: #31333F;
+        padding: 4px 8px;
+        border: 1px solid #e0e0e0;
+        text-align: {text_align};
+    }}
+    .mini-table td {{
+        padding: 3px 8px;
+        border: 1px solid #e0e0e0;
+        text-align: {text_align};
+    }}
     </style>
 """
 st.markdown(hide_and_center_style, unsafe_allow_html=True)
@@ -93,7 +113,7 @@ def log_user_entry(username):
             "login_count": current_count + 1,
             "last_login": now_utc
         }).eq("username", username).execute()
-    except Exception as e:
+    except:
         pass
 
 # جلب المستخدمين من قاعدة البيانات
@@ -116,6 +136,8 @@ if "username" not in st.session_state:
     st.session_state.username = ""
 
 current_users_db = get_users_from_db()
+
+# استرجاع تسجيل الدخول تلقائياً من الرابط للمتصفح
 query_params = st.query_params
 if "logged_user" in query_params and not st.session_state.authenticated:
     param_user = query_params["logged_user"]
@@ -150,8 +172,8 @@ if not st.session_state.get("authenticated", False):
     st.markdown("<h1 class='centered-title'>Stan & Eval Division</h1>", unsafe_allow_html=True)
     
     with st.form("login_form"):
-        username_input = st.text_input("Username / اسم المستخدم")
-        password_input = st.text_input("Password / كلمة المرور", type="password")
+        username_input = st.text_input("Username / اسم المستخدم", autocomplete="username")
+        password_input = st.text_input("Password / كلمة المرور", type="password", autocomplete="current-password")
         submit = st.form_submit_button("Login / دخول")
         
         if submit:
@@ -170,7 +192,7 @@ else:
     is_admin = st.session_state.username == ADMIN_USER
     current_user = st.session_state.username
 
-    # خيار تبديل اللغة
+    # تبديل اللغة
     lang_choice = st.selectbox("🌐 Language / اللغة", ["English", "العربية"], index=1 if is_ar else 0)
     if lang_choice != st.session_state.language:
         st.session_state.language = lang_choice
@@ -319,11 +341,17 @@ else:
 
     st.divider()
 
-    # --- جدول الموظفين الصغير (نشاط الدخول) فوق لوحة الأوامر ---
+    # --- جدول الموظفين المصغر جداً (نشاط الدخول) فوق لوحة الأوامر ---
     try:
         users_activity_res = supabase.table("users").select("username, login_count, last_login").execute()
         if users_activity_res.data:
-            activity_list = []
+            st.markdown(f"**👥 {'نشاط دخول الموظفين' if is_ar else 'Employees Activity Log'}**")
+            
+            th_user = "الموظف" if is_ar else "Employee"
+            th_count = "مرات الدخول" if is_ar else "Logins"
+            th_last = "آخر ظهور" if is_ar else "Last Login"
+
+            rows_html = ""
             for u_row in users_activity_res.data:
                 u_name = u_row.get("username", "")
                 l_count = u_row.get("login_count") or 0
@@ -332,30 +360,27 @@ else:
                 if last_l:
                     utc_dt = datetime.fromisoformat(last_l.replace('Z', '+00:00'))
                     gmt3_dt = utc_dt + timedelta(hours=3)
-                    formatted_last_login = gmt3_dt.strftime("%Y-%m-%d %H:%M")
+                    formatted_last_login = gmt3_dt.strftime("%m-%d %H:%M")
                 else:
                     formatted_last_login = "—"
-                
-                if is_ar:
-                    activity_list.append({
-                        "اسم الموظف": u_name,
-                        "عدد مرات الدخول": l_count,
-                        "آخر دخول": formatted_last_login
-                    })
-                else:
-                    activity_list.append({
-                        "Employee": u_name,
-                        "Login Count": l_count,
-                        "Last Login": formatted_last_login
-                    })
-            
-            st.markdown("##### 👥 Employee Activity / نشاط الموظفين" if not is_ar else "##### 👥 سجل نشاط ودخول الموظفين")
-            df_activity = pd.DataFrame(activity_list)
-            st.dataframe(df_activity, use_container_width=True, height=130)
-    except Exception as e:
+
+                rows_html += f"<tr><td>👤 {u_name}</td><td>{l_count}</td><td>🕒 {formatted_last_login}</td></tr>"
+
+            table_html = f"""
+                <table class="mini-table">
+                    <thead>
+                        <tr><th>{th_user}</th><th>{th_count}</th><th>{th_last}</th></tr>
+                    </thead>
+                    <tbody>
+                        {rows_html}
+                    </tbody>
+                </table>
+            """
+            st.markdown(table_html, unsafe_allow_html=True)
+    except:
         pass
 
-    st.divider()
+    st.write("")
 
     # --- لوحة الأوامر والتعليمات الثابتة ---
     try:
