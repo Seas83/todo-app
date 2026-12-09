@@ -1,52 +1,47 @@
 import streamlit as st
 from supabase import create_client, Client
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from streamlit_autorefresh import st_autorefresh
-import pandas as pd
 
 # 1. Page Configuration
-st.set_page_config(page_title="Task Management System", page_icon="📋", layout="wide")
+st.set_page_config(page_title="Stan & Eval | Task Management", page_icon="📋", layout="wide")
 
 # 2. إدارة اللغة واتجاه الصفحة (RTL / LTR)
 if "language" not in st.session_state:
-    st.session_state.language = "English"
+    st.session_state.language = "العربية"
 
 is_ar = st.session_state.language == "العربية"
 direction = "rtl" if is_ar else "ltr"
 text_align = "right" if is_ar else "left"
 
-hide_and_center_style = f"""
+# 3. التنسيقات البصرية الاحترافية (Executive UI/UX CSS)
+executive_css = f"""
     <style>
-    #MainMenu {{visibility: hidden;}}
-    header {{visibility: hidden;}}
-    footer {{visibility: hidden;}}
-    
-    [data-testid="stDecoration"] {{display: none !important; visibility: hidden !important;}}
-    div[class*="viewerBadge"] {{display: none !important; visibility: hidden !important;}}
-    #stStatusWidget {{display: none !important; visibility: hidden !important;}}
-    .stAppToolbar {{display: none !important; visibility: hidden !important;}}
-    footer[data-testid="stFooter"] {{display: none !important; visibility: hidden !important;}}
-    
-    a[href*="streamlit.cloud"] {{display: none !important;}}
-    .builtWith {{display: none !important;}}
+    #MainMenu, header, footer {{visibility: hidden;}}
+    [data-testid="stDecoration"], div[class*="viewerBadge"], #stStatusWidget, .stAppToolbar, footer[data-testid="stFooter"], a[href*="streamlit.cloud"], .builtWith {{
+        display: none !important; visibility: hidden !important;
+    }}
     
     .block-container {{
-        padding-top: 1rem !important;
-        padding-bottom: 0rem !important;
+        padding-top: 1.2rem !important;
+        padding-bottom: 2rem !important;
+        max-width: 1200px;
         direction: {direction} !important;
         text-align: {text_align} !important;
     }}
     
     .centered-title {{
         text-align: center;
-        margin-bottom: 20px;
+        font-weight: 700;
+        color: #1E293B;
+        margin-bottom: 0.5rem;
     }}
 
-    div[data-testid="column"] {{
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
+    .sub-header-badge {{
+        text-align: center;
+        color: #64748B;
+        font-size: 0.9rem;
+        margin-bottom: 1.5rem;
     }}
 
     input, textarea, div[data-baseweb="select"] {{
@@ -54,33 +49,99 @@ hide_and_center_style = f"""
         text-align: {text_align} !important;
     }}
 
-    /* جدول مصغر وأنيق لنشاط الموظفين */
+    /* جدول مصغر ومضغوط لنشاط الموظفين */
+    .mini-table-container {{
+        max-width: 550px;
+        margin-bottom: 12px;
+    }}
     .mini-table {{
         width: 100%;
         border-collapse: collapse;
         font-size: 12px;
-        margin: 5px 0;
+        border-radius: 6px;
+        overflow: hidden;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.06);
     }}
     .mini-table th {{
-        background-color: #f0f2f6;
-        color: #31333F;
-        padding: 4px 8px;
-        border: 1px solid #e0e0e0;
+        background-color: #1E293B;
+        color: #FFFFFF;
+        padding: 5px 10px;
+        font-weight: 600;
         text-align: {text_align};
     }}
     .mini-table td {{
-        padding: 3px 8px;
-        border: 1px solid #e0e0e0;
+        background-color: #FFFFFF;
+        padding: 4px 10px;
+        border-bottom: 1px solid #E2E8F0;
+        color: #334155;
         text-align: {text_align};
+    }}
+
+    /* بطاقات الإحصائيات السريعة KPI */
+    .kpi-card {{
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        border-radius: 10px;
+        padding: 12px 16px;
+        text-align: center;
+        box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+    }}
+    .kpi-num {{
+        font-size: 1.5rem;
+        font-weight: 700;
+        color: #0F172A;
+    }}
+    .kpi-label {{
+        font-size: 0.8rem;
+        color: #64748B;
+        margin-top: 2px;
+    }}
+
+    /* شارة الموظف المكلف */
+    .assignee-badge {{
+        display: inline-block;
+        background-color: #EFF6FF;
+        color: #1D4ED8;
+        border: 1px solid #BFDBFE;
+        padding: 2px 10px;
+        border-radius: 12px;
+        font-size: 0.82rem;
+        font-weight: 600;
+    }}
+    .general-badge {{
+        display: inline-block;
+        background-color: #F0FDF4;
+        color: #15803D;
+        border: 1px solid #BBF7D0;
+        padding: 2px 10px;
+        border-radius: 12px;
+        font-size: 0.82rem;
+        font-weight: 600;
     }}
     </style>
 """
-st.markdown(hide_and_center_style, unsafe_allow_html=True)
+st.markdown(executive_css, unsafe_allow_html=True)
 
-# 3. Auto Refresh (Every 5 seconds)
-st_autorefresh(interval=5000, key="datarefresh")
+# 4. تهيئة الحالة (Session State)
+for key, default in [
+    ("authenticated", False),
+    ("username", ""),
+    ("last_seen_task_id", 0),
+    ("view_mode", "main"),
+    ("show_change_pass", False),
+    ("show_add_user", False),
+    ("editing_task_id", None),
+    ("editing_emp_user", None)
+]:
+    if key not in st.session_state:
+        st.session_state[key] = default
 
-# 4. Retrieve Connection Secrets
+# إيقاف التحديث التلقائي مؤقتاً أثناء التعديل لمنع فقدان المدخلات
+is_editing_now = (st.session_state.editing_task_id is not None) or (st.session_state.editing_emp_user is not None) or st.session_state.show_add_user or st.session_state.show_change_pass
+if not is_editing_now:
+    st_autorefresh(interval=10000, key="datarefresh")
+
+# 5. الاتصال بقاعدة البيانات
 SUPABASE_URL = st.secrets.get("SUPABASE_URL", "")
 SUPABASE_KEY = st.secrets.get("SUPABASE_KEY", "")
 
@@ -100,15 +161,11 @@ except Exception as e:
 
 ADMIN_USER = "Fadi"
 
-# تحديث إحصائيات الدخول
 def log_user_entry(username):
     try:
         res = supabase.table("users").select("login_count").eq("username", username).execute()
-        current_count = 0
-        if res.data and len(res.data) > 0:
-            current_count = res.data[0].get("login_count") or 0
-        
-        now_utc = datetime.utcnow().isoformat()
+        current_count = (res.data[0].get("login_count") or 0) if res.data else 0
+        now_utc = datetime.now(timezone.utc).isoformat()
         supabase.table("users").update({
             "login_count": current_count + 1,
             "last_login": now_utc
@@ -116,7 +173,6 @@ def log_user_entry(username):
     except:
         pass
 
-# جلب المستخدمين من قاعدة البيانات
 def get_users_from_db():
     try:
         res = supabase.table("users").select("*").execute()
@@ -129,15 +185,9 @@ def get_users_from_db():
     except:
         return {"Fadi": "Fadi@1983"}
 
-# 5. Session State Management
-if "authenticated" not in st.session_state:
-    st.session_state.authenticated = False
-if "username" not in st.session_state:
-    st.session_state.username = ""
-
 current_users_db = get_users_from_db()
 
-# استرجاع تسجيل الدخول تلقائياً من الرابط للمتصفح
+# استرجاع الجلسة من الرابط
 query_params = st.query_params
 if "logged_user" in query_params and not st.session_state.authenticated:
     param_user = query_params["logged_user"]
@@ -145,96 +195,162 @@ if "logged_user" in query_params and not st.session_state.authenticated:
         st.session_state.authenticated = True
         st.session_state.username = param_user
 
-if "last_seen_task_id" not in st.session_state:
-    st.session_state.last_seen_task_id = 0
-if "view_mode" not in st.session_state:
-    st.session_state.view_mode = "main"
-if "show_change_pass" not in st.session_state:
-    st.session_state.show_change_pass = False
-if "show_add_user" not in st.session_state:
-    st.session_state.show_add_user = False
-if "editing_task_id" not in st.session_state:
-    st.session_state.editing_task_id = None
-if "editing_emp_user" not in st.session_state:
-    st.session_state.editing_emp_user = None
-
 EMPLOYEES_ONLY = [u for u in current_users_db.keys() if u != ADMIN_USER]
+GENERAL_LABEL = "عام"
 
-# --- Login Screen ---
+# دالة مساعدة لعرض بطاقة مهمة موحدة واحترافية
+def render_task_card(task, is_admin, current_user, is_ar, key_prefix):
+    with st.container(border=True):
+        if is_admin:
+            c_id, c_title, c_assignee, c_date, c_status, c_edit, c_action = st.columns([0.7, 3.3, 1.8, 1.5, 1.5, 0.9, 1.3])
+        else:
+            c_id, c_title, c_assignee, c_date, c_status, c_action = st.columns([0.7, 3.8, 1.8, 1.6, 1.6, 1.5])
+
+        utc_dt = datetime.fromisoformat(task['created_at'].replace('Z', '+00:00'))
+        gmt3_dt = utc_dt + timedelta(hours=3)
+        formatted_date = gmt3_dt.strftime("%Y-%m-%d %H:%M")
+
+        c_id.markdown(f"**#{task['id']}**")
+
+        # عنوان المهمة + إمكانية التعديل للأدمن
+        if is_admin and st.session_state.editing_task_id == task['id']:
+            with st.form(key=f"edit_form_{key_prefix}_{task['id']}"):
+                new_title_input = st.text_input("Title", value=task['title'], label_visibility="collapsed")
+                new_assignee_input = st.selectbox(
+                    "Assignee",
+                    [GENERAL_LABEL] + EMPLOYEES_ONLY,
+                    index=([GENERAL_LABEL] + EMPLOYEES_ONLY).index(task['assigned_to'].strip()) if task['assigned_to'].strip() in ([GENERAL_LABEL] + EMPLOYEES_ONLY) else 0,
+                    label_visibility="collapsed"
+                )
+                cs, cc = st.columns(2)
+                if cs.form_submit_button("💾"):
+                    if new_title_input.strip():
+                        supabase.table("tasks").update({
+                            "title": new_title_input.strip(),
+                            "assigned_to": new_assignee_input
+                        }).eq("id", task['id']).execute()
+                        st.session_state.editing_task_id = None
+                        st.rerun()
+                if cc.form_submit_button("❌"):
+                    st.session_state.editing_task_id = None
+                    st.rerun()
+        else:
+            c_title.markdown(f"**{task['title']}**")
+            if is_admin:
+                if c_edit.button("✏️", help="تعديل المهمة والمكلف" if is_ar else "Edit Task", key=f"btn_edit_{key_prefix}_{task['id']}"):
+                    st.session_state.editing_task_id = task['id']
+                    st.rerun()
+
+        # الموظف المكلف بالعمل
+        assignee_clean = task['assigned_to'].strip()
+        if assignee_clean in ["عام", "General"]:
+            label_gen = "🌐 مهمّة عامة" if is_ar else "🌐 General"
+            c_assignee.markdown(f"<span class='general-badge'>{label_gen}</span>", unsafe_allow_html=True)
+        else:
+            c_assignee.markdown(f"<span class='assignee-badge'>👤 {assignee_clean}</span>", unsafe_allow_html=True)
+
+        c_date.caption(f"🕒 {formatted_date}")
+
+        current_status = task.get('status', 'Pending')
+        started_by = task.get('started_by')
+
+        if current_status in ["In Progress", "قيد التنفيذ"]:
+            c_status.warning(f"{'قيد التنفيذ' if is_ar else 'In Progress'}\n({started_by})")
+            if c_action.button("✅ إنجاز" if is_ar else "✅ Complete", key=f"btn_comp_{key_prefix}_{task['id']}", use_container_width=True):
+                now_utc = datetime.now(timezone.utc).isoformat()
+                supabase.table("tasks").update({
+                    "status": "Completed",
+                    "completed_by": current_user,
+                    "completed_at": now_utc
+                }).eq("id", task['id']).execute()
+                st.rerun()
+        else:
+            c_status.info("معلقة" if is_ar else "Pending")
+            if c_action.button("⏳ بدء" if is_ar else "⏳ Start", key=f"btn_start_{key_prefix}_{task['id']}", use_container_width=True):
+                supabase.table("tasks").update({
+                    "status": "In Progress",
+                    "started_by": current_user
+                }).eq("id", task['id']).execute()
+                st.rerun()
+
+# ==========================================
+# --- شاشة تسجيل الدخول (Login Screen) ---
+# ==========================================
 if not st.session_state.get("authenticated", False):
-    col_l, col_m, col_r = st.columns([1, 2, 1])
+    col_l, col_m, col_r = st.columns([1, 1.5, 1])
     with col_m:
         try:
-            st.image("logo.png", width=130)
+            st.image("logo.png", width=120)
         except:
-            st.warning("⚠️ Logo image 'logo.png' not found.")
+            pass
 
-    st.markdown("<h1 class='centered-title'>Stan & Eval Division</h1>", unsafe_allow_html=True)
-    
-    with st.form("login_form"):
-        username_input = st.text_input("Username / اسم المستخدم", autocomplete="username")
-        password_input = st.text_input("Password / كلمة المرور", type="password", autocomplete="current-password")
-        submit = st.form_submit_button("Login / دخول")
+        st.markdown("<h2 class='centered-title'>Stan & Eval Division</h2>", unsafe_allow_html=True)
+        st.markdown("<div class='sub-header-badge'>نظام إدارة المهام والأعمال الدورية</div>", unsafe_allow_html=True)
         
-        if submit:
-            clean_user = username_input.strip()
-            if clean_user in current_users_db and current_users_db[clean_user] == password_input:
-                st.session_state.authenticated = True
-                st.session_state.username = clean_user
-                st.query_params["logged_user"] = clean_user
-                log_user_entry(clean_user)
-                st.rerun()
-            else:
-                st.error("Invalid username or password / خطأ في اسم المستخدم أو كلمة السر")
+        with st.container(border=True):
+            with st.form("login_form"):
+                username_input = st.text_input("Username / اسم المستخدم", autocomplete="username")
+                password_input = st.text_input("Password / كلمة المرور", type="password", autocomplete="current-password")
+                submit = st.form_submit_button("Login / تسجيل الدخول", use_container_width=True)
+                
+                if submit:
+                    clean_user = username_input.strip()
+                    if clean_user in current_users_db and current_users_db[clean_user] == password_input:
+                        st.session_state.authenticated = True
+                        st.session_state.username = clean_user
+                        st.query_params["logged_user"] = clean_user
+                        log_user_entry(clean_user)
+                        st.rerun()
+                    else:
+                        st.error("بيانات الدخول غير صحيحة / Invalid credentials")
 
-# --- Main Dashboard / Archive View ---
+# ==========================================
+# --- لوحة التحكم الرئيسية (Main Dashboard) ---
+# ==========================================
 else:
     is_admin = st.session_state.username == ADMIN_USER
     current_user = st.session_state.username
 
-    # تبديل اللغة
-    lang_choice = st.selectbox("🌐 Language / اللغة", ["English", "العربية"], index=1 if is_ar else 0)
-    if lang_choice != st.session_state.language:
-        st.session_state.language = lang_choice
-        st.rerun()
+    # شريط علوي أنيق: اللغة + الترحيب
+    top_c1, top_c2 = st.columns([4, 1])
+    with top_c2:
+        lang_choice = st.selectbox("🌐", ["العربية", "English"], index=0 if is_ar else 1, label_visibility="collapsed")
+        if lang_choice != st.session_state.language:
+            st.session_state.language = lang_choice
+            st.rerun()
 
-    welcome_title = f"📋 أهلاً بك {current_user} (مسؤول)" if is_ar and is_admin else (f"📋 أهلاً بك {current_user}" if is_ar else f"📋 Welcome {current_user}{' (Admin)' if is_admin else ''}")
-    st.markdown(f"<h1 class='centered-title'>{welcome_title}</h1>", unsafe_allow_html=True)
+    welcome_title = f"📋 أهلاً بك {current_user} {'(مدير النظام)' if is_admin else ''}" if is_ar else f"📋 Welcome {current_user} {'(Admin)' if is_admin else ''}"
+    st.markdown(f"<h2 class='centered-title'>{welcome_title}</h2>", unsafe_allow_html=True)
 
+    # أزرار التحكم الرئيسية
     if is_admin:
-        col_pass, col_adduser, col_nav, col_logout = st.columns([1, 1, 1, 1])
+        col_pass, col_adduser, col_nav, col_logout = st.columns(4)
     else:
-        col_pass, col_nav, col_logout = st.columns([1, 1, 1])
+        col_pass, col_logout = st.columns(2)
     
     with col_pass:
-        btn_pass_txt = "🔑 تغيير كلمة المرور" if is_ar else "🔑 Change Password"
-        if st.button(btn_pass_txt, use_container_width=True):
+        if st.button("🔑 تغيير كلمة المرور" if is_ar else "🔑 Change Password", use_container_width=True):
             st.session_state.show_change_pass = not st.session_state.show_change_pass
             st.session_state.show_add_user = False
 
     if is_admin:
         with col_adduser:
-            btn_emp_txt = "👥 إدارة الموظفين" if is_ar else "👥 Manage Employees"
-            if st.button(btn_emp_txt, use_container_width=True):
+            if st.button("👥 إدارة الموظفين" if is_ar else "👥 Manage Employees", use_container_width=True):
                 st.session_state.show_add_user = not st.session_state.show_add_user
                 st.session_state.show_change_pass = False
 
-    with col_nav:
-        if is_admin:
+        with col_nav:
             if st.session_state.view_mode == "main":
-                btn_arch_txt = "🗄️ الأرشيف" if is_ar else "🗄️ Database Archive"
-                if st.button(btn_arch_txt, use_container_width=True):
+                if st.button("🗄️ سجل الأرشيف" if is_ar else "🗄️ Database Archive", use_container_width=True):
                     st.session_state.view_mode = "archive"
                     st.rerun()
             else:
-                btn_main_txt = "🏠 اللوحة الرئيسية" if is_ar else "🏠 Back to Main Board"
-                if st.button(btn_main_txt, use_container_width=True):
+                if st.button("🏠 اللوحة الرئيسية" if is_ar else "🏠 Main Board", use_container_width=True):
                     st.session_state.view_mode = "main"
                     st.rerun()
 
     with col_logout:
-        btn_out_txt = "تسجيل خروج" if is_ar else "Logout"
-        if st.button(btn_out_txt, use_container_width=True):
+        if st.button("🚪 تسجيل خروج" if is_ar else "🚪 Logout", use_container_width=True):
             st.session_state.authenticated = False
             st.session_state.username = ""
             if "logged_user" in st.query_params:
@@ -246,168 +362,124 @@ else:
 
     # --- نافذة إدارة الموظفين للأدمن ---
     if is_admin and st.session_state.show_add_user:
-        with st.expander("👥 Employee Management (Add / Edit / Delete)" if not is_ar else "👥 إدارة الموظفين (إضافة / تعديل / حذف)", expanded=True):
-            st.subheader("➕ Add New Employee" if not is_ar else "➕ إضافة موظف جديد")
-            with st.form("add_user_form"):
-                new_username = st.text_input("New Username" if not is_ar else "اسم المستخدم الجديد")
-                new_password = st.text_input("Password" if not is_ar else "كلمة المرور", type="password")
-                add_user_submit = st.form_submit_button("Create User" if not is_ar else "إضافة المستخدم")
-                
-                if add_user_submit:
-                    clean_name = new_username.strip()
-                    if not clean_name:
-                        st.warning("Username cannot be empty.")
-                    elif clean_name in current_users_db:
-                        st.error("User already exists.")
-                    elif not new_password.strip():
-                        st.warning("Password cannot be empty.")
-                    else:
-                        try:
+        with st.expander("👥 إدارة الموظفين والصلاحيات" if is_ar else "👥 Employee Management", expanded=True):
+            c_add, c_list = st.columns([1, 2])
+            with c_add:
+                st.markdown("**➕ إضافة موظف جديد**" if is_ar else "**➕ Add New Employee**")
+                with st.form("add_user_form"):
+                    new_username = st.text_input("الاسم" if is_ar else "Username")
+                    new_password = st.text_input("كلمة المرور" if is_ar else "Password", type="password")
+                    if st.form_submit_button("إضافة" if is_ar else "Create", use_container_width=True):
+                        clean_name = new_username.strip()
+                        if not clean_name or not new_password.strip():
+                            st.warning("يرجى تعبئة جميع الحقول.")
+                        elif clean_name in current_users_db:
+                            st.error("المستخدم موجود مسبقاً.")
+                        else:
                             supabase.table("users").insert({"username": clean_name, "password": new_password.strip(), "login_count": 0}).execute()
-                            st.success(f"User '{clean_name}' added successfully!")
+                            st.success("تمت الإضافة!")
                             st.rerun()
-                        except Exception as err:
-                            st.error(f"Error adding user: {err}")
-
-            st.divider()
-            st.subheader("🔑 View All Users & Passwords" if not is_ar else "🔑 عرض وتعديل الموظفين وكلمات المرور")
-            
-            for uname, upass in current_users_db.items():
-                c_u, c_p, c_edit, c_del = st.columns([2, 2, 1, 1])
-                c_u.write(f"👤 **{uname}**")
-                c_p.text(f"Pass: {upass}")
-                
-                if st.session_state.editing_emp_user == uname:
-                    with st.form(key=f"edit_emp_form_{uname}"):
-                        edit_name_input = st.text_input("Edit Username" if not is_ar else "تعديل الاسم", value=uname, key=f"name_inp_{uname}")
-                        edit_pass_input = st.text_input("New Password" if not is_ar else "كلمة مرور جديدة", value=upass, key=f"pass_inp_{uname}")
-                        c_s, c_c = st.columns(2)
-                        if c_s.form_submit_button("💾 Save" if not is_ar else "💾 حفظ"):
-                            new_clean_name = edit_name_input.strip()
-                            if not new_clean_name:
-                                st.warning("Username cannot be empty.")
-                            else:
-                                try:
-                                    supabase.table("users").update({"username": new_clean_name, "password": edit_pass_input.strip()}).eq("username", uname).execute()
-                                    st.session_state.editing_emp_user = None
-                                    st.success("User updated successfully!")
-                                    st.rerun()
-                                except Exception as err:
-                                    st.error(f"Error updating user: {err}")
-                        if c_c.form_submit_button("❌ Cancel" if not is_ar else "❌ إلغاء"):
-                            st.session_state.editing_emp_user = None
+            with c_list:
+                st.markdown("**🔑 قائمة الموظفين وكلمات المرور**" if is_ar else "**🔑 Users & Passwords**")
+                for uname, upass in current_users_db.items():
+                    cu, cp, ce, cd = st.columns([2, 2, 1, 1])
+                    cu.write(f"👤 **{uname}**")
+                    cp.code(upass, language=None)
+                    if st.session_state.editing_emp_user == uname:
+                        with st.form(key=f"edit_emp_form_{uname}"):
+                            en = st.text_input("الاسم", value=uname, key=f"ni_{uname}")
+                            ep = st.text_input("كلمة السر", value=upass, key=f"pi_{uname}")
+                            if st.form_submit_button("💾"):
+                                supabase.table("users").update({"username": en.strip(), "password": ep.strip()}).eq("username", uname).execute()
+                                st.session_state.editing_emp_user = None
+                                st.rerun()
+                    else:
+                        if ce.button("✏️", key=f"be_{uname}"):
+                            st.session_state.editing_emp_user = uname
                             st.rerun()
-                else:
-                    if c_edit.button("✏️ Edit" if not is_ar else "✏️ تعديل", key=f"btn_edit_emp_{uname}"):
-                        st.session_state.editing_emp_user = uname
-                        st.rerun()
-
-                if uname != ADMIN_USER:
-                    if c_del.button("🗑️ Delete" if not is_ar else "🗑️ حذف", key=f"btn_del_emp_{uname}"):
-                        try:
+                    if uname != ADMIN_USER:
+                        if cd.button("🗑️", key=f"bd_{uname}"):
                             supabase.table("users").delete().eq("username", uname).execute()
-                            st.warning(f"User '{uname}' deleted successfully!")
                             st.rerun()
-                        except Exception as err:
-                            st.error(f"Error deleting user: {err}")
-                else:
-                    c_del.write("🔒 Admin")
+                    else:
+                        cd.caption("Admin")
 
     # --- نافذة تغيير كلمة السر الشخصية ---
     if st.session_state.show_change_pass:
-        with st.expander("🔑 Change Your Password" if not is_ar else "🔑 تغيير كلمة المرور الشخصية", expanded=True):
+        with st.expander("🔑 تغيير كلمة المرور الشخصية" if is_ar else "🔑 Change Password", expanded=True):
             with st.form("change_pass_form"):
-                current_p = st.text_input("Current Password" if not is_ar else "كلمة المرور الحالية", type="password")
-                new_p = st.text_input("New Password" if not is_ar else "كلمة المرور الجديدة", type="password")
-                confirm_p = st.text_input("Confirm New Password" if not is_ar else "تأكيد كلمة المرور الجديدة", type="password")
-                pass_submit = st.form_submit_button("Update Password" if not is_ar else "تحديث كلمة المرور")
-                
-                if pass_submit:
-                    actual_p = current_users_db.get(current_user, "")
-                    if current_p != actual_p:
-                        st.error("Current password is incorrect.")
-                    elif not new_p.strip():
-                        st.warning("New password cannot be empty.")
-                    elif new_p != confirm_p:
-                        st.error("New passwords do not match.")
+                cp1, cp2, cp3 = st.columns(3)
+                current_p = cp1.text_input("الحالية" if is_ar else "Current", type="password")
+                new_p = cp2.text_input("الجديدة" if is_ar else "New", type="password")
+                confirm_p = cp3.text_input("تأكيد الجديدة" if is_ar else "Confirm", type="password")
+                if st.form_submit_button("تحديث" if is_ar else "Update"):
+                    if current_p == current_users_db.get(current_user, "") and new_p.strip() and new_p == confirm_p:
+                        supabase.table("users").update({"password": new_p.strip()}).eq("username", current_user).execute()
+                        st.success("تم التحديث بنجاح!")
+                        st.session_state.show_change_pass = False
+                        st.rerun()
                     else:
-                        try:
-                            supabase.table("users").update({"password": new_p.strip()}).eq("username", current_user).execute()
-                            st.success("Password updated successfully!")
-                            st.session_state.show_change_pass = False
-                            st.rerun()
-                        except Exception as err:
-                            st.error(f"Error updating password: {err}")
+                        st.error("تأكد من صحة البيانات المدخلة.")
 
     st.divider()
 
-    # --- جدول الموظفين المصغر جداً (نشاط الدخول) فوق لوحة الأوامر ---
-    try:
-        users_activity_res = supabase.table("users").select("username, login_count, last_login").execute()
-        if users_activity_res.data:
-            st.markdown(f"**👥 {'نشاط الدخول' if is_ar else 'Activity Log'}**")
-            
-            th_user = "الاسم" if is_ar else "Name"
-            th_count = "مرات الدخول" if is_ar else "Logins"
-            th_last = "آخر ظهور" if is_ar else "Last Login"
-
-            rows_html = ""
-            for u_row in users_activity_res.data:
-                u_name = u_row.get("username", "")
-                l_count = u_row.get("login_count") or 0
-                last_l = u_row.get("last_login")
-                
-                if last_l:
-                    utc_dt = datetime.fromisoformat(last_l.replace('Z', '+00:00'))
-                    gmt3_dt = utc_dt + timedelta(hours=3)
-                    formatted_last_login = gmt3_dt.strftime("%m-%d %H:%M")
-                else:
-                    formatted_last_login = "—"
-
-                rows_html += f"<tr><td>👤 {u_name}</td><td>{l_count}</td><td>🕒 {formatted_last_login}</td></tr>"
-
-            table_html = f"""
-                <table class="mini-table">
-                    <thead>
-                        <tr><th>{th_user}</th><th>{th_count}</th><th>{th_last}</th></tr>
-                    </thead>
-                    <tbody>
-                        {rows_html}
-                    </tbody>
-                </table>
-            """
-            st.markdown(table_html, unsafe_allow_html=True)
-    except:
-        pass
-
-    st.write("")
-
-    # --- لوحة الأوامر والتعليمات الثابتة ---
-    try:
-        settings_res = supabase.table("settings").select("*").eq("key", "instructions").execute()
-        current_instructions = settings_res.data[0]["value"] if settings_res.data else "- متابعة المهام بانتظام."
-    except:
-        current_instructions = "- متابعة المهام بانتظام."
-
-    st.markdown("### 📌الأوامر والتعليمات" if not is_ar else "### 📌 الأوامر والتعليمات")
+    # --- القسم العلوي: جدول نشاط الدخول المصغر + لوحة الأوامر والتعليمات جنباً إلى جنب ---
+    top_sec_1, top_sec_2 = st.columns([1.2, 2.3])
     
-    if is_admin:
-        with st.form("update_instructions_form"):
-            updated_text = st.text_area("تعديل التعليمات:", value=current_instructions, height=90)
-            update_btn = st.form_submit_button("Save Instructions / حفظ التعليمات")
-            if update_btn:
-                try:
+    with top_sec_1:
+        try:
+            users_activity_res = supabase.table("users").select("username, login_count, last_login").execute()
+            if users_activity_res.data:
+                st.markdown(f"**👥 {'سجل دخول الموظفين' if is_ar else 'Staff Activity Log'}**")
+                th_user = "الموظف" if is_ar else "Staff"
+                th_count = "الدخول" if is_ar else "Logins"
+                th_last = "آخر ظهور" if is_ar else "Last Seen"
+
+                rows_html = ""
+                for u_row in users_activity_res.data:
+                    u_name = u_row.get("username", "")
+                    l_count = u_row.get("login_count") or 0
+                    last_l = u_row.get("last_login")
+                    if last_l:
+                        utc_dt = datetime.fromisoformat(last_l.replace('Z', '+00:00'))
+                        gmt3_dt = utc_dt + timedelta(hours=3)
+                        formatted_last = gmt3_dt.strftime("%m-%d %H:%M")
+                    else:
+                        formatted_last = "—"
+                    rows_html += f"<tr><td>{u_name}</td><td>{l_count}</td><td>{formatted_last}</td></tr>"
+
+                st.markdown(f"""
+                    <div class="mini-table-container">
+                        <table class="mini-table">
+                            <thead><tr><th>{th_user}</th><th>{th_count}</th><th>{th_last}</th></tr></thead>
+                            <tbody>{rows_html}</tbody>
+                        </table>
+                    </div>
+                """, unsafe_allow_html=True)
+        except:
+            pass
+
+    with top_sec_2:
+        try:
+            settings_res = supabase.table("settings").select("*").eq("key", "instructions").execute()
+            current_instructions = settings_res.data[0]["value"] if settings_res.data else "- متابعة المهام بانتظام."
+        except:
+            current_instructions = "- متابعة المهام بانتظام."
+
+        st.markdown(f"**📌 {'لوحة الأوامر والتعليمات الإدارية' if is_ar else 'Administrative Directives'}**")
+        if is_admin:
+            with st.form("update_instructions_form"):
+                updated_text = st.text_area("التعليمات:", value=current_instructions, height=85, label_visibility="collapsed")
+                if st.form_submit_button("💾 حفظ التعليمات" if is_ar else "💾 Save Directives"):
                     check_exist = supabase.table("settings").select("*").eq("key", "instructions").execute()
                     if check_exist.data:
                         supabase.table("settings").update({"value": updated_text}).eq("key", "instructions").execute()
                     else:
                         supabase.table("settings").insert({"key": "instructions", "value": updated_text}).execute()
-                    st.success("Instructions updated!")
+                    st.success("تم التحديث!")
                     st.rerun()
-                except Exception as err:
-                    st.error(f"Error: {err}")
-    else:
-        st.info(current_instructions)
+        else:
+            st.info(current_instructions)
 
     st.divider()
 
@@ -415,219 +487,187 @@ else:
         st.session_state.view_mode = "main"
         st.rerun()
 
-    # === View 1: Main Active Tasks View ===
+    # ==========================================
+    # === العرض الرئيسي: المهام اليومية والأسبوعية والشهرية ===
+    # ==========================================
     if st.session_state.view_mode == "main":
-        st.subheader("➕ Add New Task" if not is_ar else "➕ إضافة مهمة جديدة")
-        with st.form("add_task_form", clear_on_submit=True):
-            task_title = st.text_input("Task Title" if not is_ar else "عنوان المهمة")
-            assigned_user = st.selectbox("Assign To" if not is_ar else "إسناد إلى", ["عام "] + EMPLOYEES_ONLY)
-            add_submit = st.form_submit_button("Add Task" if not is_ar else "إضافة المهمة")
-            
-            if add_submit:
-                if task_title.strip():
-                    supabase.table("tasks").insert({
-                        "title": task_title.strip(),
-                        "assigned_to": assigned_user,
-                        "created_by": current_user,
-                        "status": "Pending"
-                    }).execute()
-                    st.success("Task added successfully!")
-                    st.rerun()
-                else:
-                    st.warning("Please enter a task title.")
+        # نموذج إضافة مهمة جديدة (يدعم تحديد نوع الجدول: يومي / أسبوعي / شهري + المكلف)
+        with st.container(border=True):
+            st.markdown(f"**➕ {'إضافة مهمة / تكليف جديد' if is_ar else 'Assign New Task / Schedule'}**")
+            with st.form("add_task_form", clear_on_submit=True):
+                f_col1, f_col2, f_col3, f_col4 = st.columns([3, 1.5, 1.5, 1])
+                task_title = f_col1.text_input("عنوان المهمة" if is_ar else "Task Title", placeholder="اكتب وصف المهمة هنا..." if is_ar else "Enter task description...")
+                
+                task_type_options = {
+                    "Daily": "⚡ يومية / عادية" if is_ar else "⚡ Daily / Ad-hoc",
+                    "Weekly": "📅 جدول أسبوعي" if is_ar else "📅 Weekly Schedule",
+                    "Monthly": "🗓️ جدول شهري" if is_ar else "🗓️ Monthly Schedule"
+                }
+                selected_type_label = f_col2.selectbox("نوع الجدول" if is_ar else "Schedule Type", list(task_type_options.values()))
+                selected_type_key = [k for k, v in task_type_options.items() if v == selected_type_label][0]
 
-        st.divider()
+                assigned_user = f_col3.selectbox("المكلف بالعمل" if is_ar else "Assign To", [GENERAL_LABEL] + EMPLOYEES_ONLY)
+                
+                f_col4.write("")
+                f_col4.write("")
+                add_submit = f_col4.form_submit_button("➕ إضافة" if is_ar else "➕ Add", use_container_width=True)
+                
+                if add_submit:
+                    if task_title.strip():
+                        supabase.table("tasks").insert({
+                            "title": task_title.strip(),
+                            "assigned_to": assigned_user,
+                            "created_by": current_user,
+                            "status": "Pending",
+                            "task_type": selected_type_key
+                        }).execute()
+                        st.success("تمت إضافة التكليف بنجاح!")
+                        st.rerun()
+                    else:
+                        st.warning("يرجى إدخال عنوان المهمة.")
 
-        st.subheader("📌 Active Tasks Board" if not is_ar else "📌 لوحة المهام النشطة")
-        
+        # جلب جميع المهام وتصنيفها
         try:
             response = supabase.table("tasks").select("*").order("id", desc=True).execute()
-            all_tasks = response.data
+            all_tasks = response.data or []
 
             if all_tasks:
                 max_id = max(task['id'] for task in all_tasks)
-                
                 if st.session_state.last_seen_task_id != 0 and max_id > st.session_state.last_seen_task_id:
                     new_task = next(t for t in all_tasks if t['id'] == max_id)
-                    st.toast(f"🔔 New task: '{new_task['title']}'", icon="🎉")
-                
+                    st.toast(f"🔔 تكليف جديد: '{new_task['title']}' ({new_task['assigned_to']})", icon="📌")
                 st.session_state.last_seen_task_id = max_id
 
-                emp_filter = st.selectbox("Filter Active Tasks by Assigned Employee" if not is_ar else "تصفية المهام حسب الموظف", ["All", "عام "] + EMPLOYEES_ONLY)
+            # تصفية المهام النشطة حسب الموظف
+            filter_col1, filter_col2 = st.columns([1.5, 3.5])
+            with filter_col1:
+                emp_filter = st.selectbox(
+                    "🔍 تصفية حسب الموظف المكلف:" if is_ar else "🔍 Filter by Assignee:",
+                    ["الكل / All", GENERAL_LABEL] + EMPLOYEES_ONLY
+                )
 
-                active_tasks = []
-                for t in all_tasks:
-                    task_st = t.get('status', 'Pending')
-                    if task_st not in ["Completed", "مكتملة"]:
-                        if emp_filter == "All" or t['assigned_to'] == emp_filter:
-                            active_tasks.append(t)
+            active_tasks = []
+            for t in all_tasks:
+                if t.get('status', 'Pending') not in ["Completed", "مكتملة"]:
+                    t_assignee = t.get('assigned_to', '').strip()
+                    if emp_filter == "الكل / All" or t_assignee == emp_filter:
+                        active_tasks.append(t)
 
-                if active_tasks:
-                    for task in active_tasks:
-                        if is_admin:
-                            col_id, col_title, col_assignee, col_date, col_status, col_edit, col_action = st.columns([1, 2.5, 1.5, 1.5, 1.5, 1, 1.5])
-                        else:
-                            col_id, col_title, col_assignee, col_date, col_status, col_action = st.columns([1, 3, 2, 2, 2, 2])
-                        
-                        utc_dt = datetime.fromisoformat(task['created_at'].replace('Z', '+00:00'))
-                        gmt3_dt = utc_dt + timedelta(hours=3)
-                        formatted_date = gmt3_dt.strftime("%Y-%m-%d %H:%M")
+            # تقسيم المهام النشطة حسب نوع الجدول
+            daily_tasks = [t for t in active_tasks if (t.get('task_type') or 'Daily') == 'Daily']
+            weekly_tasks = [t for t in active_tasks if t.get('task_type') == 'Weekly']
+            monthly_tasks = [t for t in active_tasks if t.get('task_type') == 'Monthly']
 
-                        col_id.write(f"#{task['id']}")
-                        
-                        if is_admin:
-                            if st.session_state.editing_task_id == task['id']:
-                                with st.form(key=f"edit_form_{task['id']}"):
-                                    new_title_input = st.text_input("Edit Title", value=task['title'], label_visibility="collapsed")
-                                    c_save, c_cancel = st.columns(2)
-                                    if c_save.form_submit_button("💾 Save"):
-                                        if new_title_input.strip():
-                                            supabase.table("tasks").update({"title": new_title_input.strip()}).eq("id", task['id']).execute()
-                                            st.session_state.editing_task_id = None
-                                            st.success("Updated!")
-                                            st.rerun()
-                                    if c_cancel.form_submit_button("❌ Cancel"):
-                                        st.session_state.editing_task_id = None
-                                        st.rerun()
-                            else:
-                                col_title.write(task['title'])
-                                if col_edit.button("✏️ Edit" if not is_ar else "✏️ تعديل", key=f"btn_edit_{task['id']}"):
-                                    st.session_state.editing_task_id = task['id']
-                                    st.rerun()
-                        else:
-                            col_title.write(task['title'])
-                        
-                        assignee_display = task['assigned_to']
-                        if assignee_display == "عام ":
-                            col_assignee.markdown("🌐 **مهمة عامة**" if is_ar else "🌐 **General**")
-                        else:
-                            col_assignee.write(f"👤 {assignee_display}")
-                            
-                        col_date.write(f"🕒 {formatted_date}")
-                        
-                        current_status = task.get('status', 'Pending')
-                        started_by = task.get('started_by')
+            # شريط المؤشرات الإدارية السريعة (KPIs)
+            k1, k2, k3, k4 = st.columns(4)
+            k1.markdown(f"<div class='kpi-card'><div class='kpi-num'>{len(active_tasks)}</div><div class='kpi-label'>{'إجمالي الأعمال النشطة' if is_ar else 'Total Active Tasks'}</div></div>", unsafe_allow_html=True)
+            k2.markdown(f"<div class='kpi-card'><div class='kpi-num'>{len(daily_tasks)}</div><div class='kpi-label'>{'المهام اليومية' if is_ar else 'Daily Tasks'}</div></div>", unsafe_allow_html=True)
+            k3.markdown(f"<div class='kpi-card'><div class='kpi-num'>{len(weekly_tasks)}</div><div class='kpi-label'>{'الأعمال الأسبوعية' if is_ar else 'Weekly Schedule'}</div></div>", unsafe_allow_html=True)
+            k4.markdown(f"<div class='kpi-card'><div class='kpi-num'>{len(monthly_tasks)}</div><div class='kpi-label'>{'الأعمال الشهرية' if is_ar else 'Monthly Schedule'}</div></div>", unsafe_allow_html=True)
 
-                        if current_status in ["In Progress", "قيد التنفيذ"]:
-                            col_status.warning(f"In Progress\n(By: {started_by})" if not is_ar else f"قيد التنفيذ\n({started_by})")
-                            if col_action.button("✅ Complete" if not is_ar else "✅ إنجاز", key=f"btn_comp_{task['id']}"):
-                                now_utc = datetime.utcnow().isoformat()
-                                supabase.table("tasks").update({
-                                    "status": "Completed",
-                                    "completed_by": current_user,
-                                    "completed_at": now_utc
-                                }).eq("id", task['id']).execute()
-                                st.success("Task completed.")
-                                st.rerun()
-                        else:
-                            col_status.info("Pending" if not is_ar else "معلقة")
-                            if col_action.button("⏳ Start" if not is_ar else "⏳ بدء", key=f"btn_start_{task['id']}"):
-                                supabase.table("tasks").update({
-                                    "status": "In Progress",
-                                    "started_by": current_user
-                                }).eq("id", task['id']).execute()
-                                st.success("Task started.")
-                                st.rerun()
+            st.write("")
+
+            # التبويبات الثلاثة المنظمة (يومية / أسبوعية / شهرية)
+            tab_daily, tab_weekly, tab_monthly = st.tabs([
+                f"⚡ {'المهام اليومية' if is_ar else 'Daily Tasks'} ({len(daily_tasks)})",
+                f"📅 {'جدول الأعمال الأسبوعية' if is_ar else 'Weekly Schedule'} ({len(weekly_tasks)})",
+                f"🗓️ {'جدول الأعمال الشهرية' if is_ar else 'Monthly Schedule'} ({len(monthly_tasks)})"
+            ])
+
+            with tab_daily:
+                if daily_tasks:
+                    for task in daily_tasks:
+                        render_task_card(task, is_admin, current_user, is_ar, "daily")
                 else:
-                    st.info("No active tasks found." if not is_ar else "لا توجد مهام نشطة.")
-            else:
-                st.info("No tasks found." if not is_ar else "لا توجد مهام.")
-                
+                    st.info("لا توجد مهام يومية نشطة حالياً." if is_ar else "No active daily tasks.")
+
+            with tab_weekly:
+                if weekly_tasks:
+                    for task in weekly_tasks:
+                        render_task_card(task, is_admin, current_user, is_ar, "weekly")
+                else:
+                    st.info("لا توجد أعمال أسبوعية مجدولة حالياً." if is_ar else "No weekly scheduled tasks.")
+
+            with tab_monthly:
+                if monthly_tasks:
+                    for task in monthly_tasks:
+                        render_task_card(task, is_admin, current_user, is_ar, "monthly")
+                else:
+                    st.info("لا توجد أعمال شهرية مجدولة حالياً." if is_ar else "No monthly scheduled tasks.")
+
         except Exception as e:
             st.error(f"Error fetching tasks: {e}")
 
-    # === View 2: Full Database Archive View (Admin Only) ===
+    # ==========================================
+    # === عرض الأرشيف الكامل للمسؤول (Archive) ===
+    # ==========================================
     elif is_admin and st.session_state.view_mode == "archive":
-        st.subheader("🗄️ Database Archive (Admin View)" if not is_ar else "🗄️ أرشيف قاعدة البيانات (عرض المسؤول)")
+        st.subheader("🗄️ أرشيف وسجل كافة الأعمال" if is_ar else "🗄️ Full Database Archive")
         
         try:
             response = supabase.table("tasks").select("*").order("id", desc=True).execute()
-            all_tasks = response.data
+            all_tasks = response.data or []
 
             if all_tasks:
-                col_search, col_status_f, col_emp_f = st.columns([2, 1, 1])
-                with col_search:
-                    search_query = st.text_input("🔍 Search task title..." if not is_ar else "🔍 بحث في العنوان...", "")
-                with col_status_f:
-                    status_filter = st.selectbox("Filter by Status" if not is_ar else "الحالة", ["All", "Pending", "In Progress", "Completed"])
-                with col_emp_f:
-                    emp_filter = st.selectbox("Filter by Employee" if not is_ar else "الموظف", ["All", "عام "] + EMPLOYEES_ONLY)
+                col_s, col_st, col_ty, col_em = st.columns([2, 1, 1, 1])
+                search_query = col_s.text_input("🔍 بحث في العنوان..." if is_ar else "🔍 Search...", "")
+                status_filter = col_st.selectbox("الحالة" if is_ar else "Status", ["All", "Pending", "In Progress", "Completed"])
+                type_filter = col_ty.selectbox("النوع" if is_ar else "Type", ["All", "Daily", "Weekly", "Monthly"])
+                emp_filter = col_em.selectbox("المكلف" if is_ar else "Assignee", ["All", GENERAL_LABEL] + EMPLOYEES_ONLY)
 
                 filtered_tasks = []
                 for t in all_tasks:
-                    if emp_filter != "All" and t['assigned_to'] != emp_filter:
+                    if emp_filter != "All" and t['assigned_to'].strip() != emp_filter:
                         continue
-
-                    matches_search = search_query.lower() in t['title'].lower()
-                    t_status = t.get('status', 'Pending')
-                    matches_status = (status_filter == "All") or (t_status == status_filter)
-                    
-                    if matches_search and matches_status:
-                        filtered_tasks.append(t)
+                    if type_filter != "All" and (t.get('task_type') or 'Daily') != type_filter:
+                        continue
+                    if status_filter != "All" and t.get('status', 'Pending') != status_filter:
+                        continue
+                    if search_query.lower() not in t['title'].lower():
+                        continue
+                    filtered_tasks.append(t)
 
                 if filtered_tasks:
+                    type_badges = {"Daily": "⚡ يومي", "Weekly": "📅 أسبوعي", "Monthly": "🗓️ شهري"}
                     for t in filtered_tasks:
-                        col_id, col_title, col_assignee, col_completed_info, col_status, col_act1, col_act2 = st.columns([1, 3, 2, 3, 2, 2, 2])
+                        with st.container(border=True):
+                            c1, c2, c3, c4, c5, c6, c7 = st.columns([0.8, 3, 2, 2.5, 1.5, 1.2, 1])
+                            utc_dt = datetime.fromisoformat(t['created_at'].replace('Z', '+00:00'))
+                            created_date = (utc_dt + timedelta(hours=3)).strftime("%Y-%m-%d %H:%M")
 
-                        utc_dt = datetime.fromisoformat(t['created_at'].replace('Z', '+00:00'))
-                        gmt3_dt = utc_dt + timedelta(hours=3)
-                        created_date = gmt3_dt.strftime("%Y-%m-%d %H:%M")
+                            c1.markdown(f"**#{t['id']}**\n`{type_badges.get(t.get('task_type') or 'Daily', '⚡')}`")
+                            c2.write(t['title'])
+                            c3.write(f"👤 **{t['assigned_to'].strip()}**\n✍️ {t.get('created_by', '—')}\n🕒 {created_date}")
+                            
+                            details = []
+                            if t.get('started_by'):
+                                details.append(f"⏳ بدأها: **{t['started_by']}**")
+                            if t.get('completed_by') and t.get('completed_at'):
+                                comp_dt = datetime.fromisoformat(t['completed_at'].replace('Z', '+00:00')) + timedelta(hours=3)
+                                details.append(f"✅ أنجزها: **{t['completed_by']}**\n🕒 {comp_dt.strftime('%Y-%m-%d %H:%M')}")
+                            c4.markdown("\n".join(details) if details else "—")
 
-                        col_id.write(f"#{t['id']}")
-                        col_title.write(t['title'])
-                        
-                        creator = t.get('created_by', 'Unknown' if not is_ar else 'غير معروف')
-                        col_assignee.write(f"👤 Assigned: {t['assigned_to']}\n✍️ Added: **{creator}**\n🕒 {created_date}")
-                        
-                        info_text = "—"
-                        started_user = t.get('started_by')
-                        completed_user = t.get('completed_by')
-                        completed_at_raw = t.get('completed_at')
+                            t_status = t.get('status', 'Pending')
+                            if t_status == "Completed":
+                                c5.success("مكتملة" if is_ar else "Completed")
+                                if c6.button("🔄 إعادة", key=f"reopen_{t['id']}"):
+                                    supabase.table("tasks").update({"status": "Pending", "started_by": None, "completed_by": None, "completed_at": None}).eq("id", t['id']).execute()
+                                    st.rerun()
+                            elif t_status == "In Progress":
+                                c5.warning("قيد التنفيذ" if is_ar else "In Progress")
+                                c6.write("—")
+                            else:
+                                c5.info("معلقة" if is_ar else "Pending")
+                                c6.write("—")
 
-                        details_list = []
-                        if started_user:
-                            details_list.append(f"⏳ Started: **{started_user}**")
-                        
-                        if completed_user and completed_at_raw:
-                            comp_utc = datetime.fromisoformat(completed_at_raw.replace('Z', '+00:00'))
-                            comp_gmt3 = comp_utc + timedelta(hours=3)
-                            completed_date_str = comp_gmt3.strftime("%Y-%m-%d %H:%M")
-                            details_list.append(f"✅ Ended: **{completed_user}**\n🕒 {completed_date_str}")
-                        
-                        if details_list:
-                            info_text = "\n".join(details_list)
-
-                        col_completed_info.markdown(info_text)
-
-                        t_status = t.get('status', 'Pending')
-                        if t_status == "Completed":
-                            col_status.success("Completed" if not is_ar else "مكتملة")
-                            if col_act1.button("🔄 Reopen" if not is_ar else "🔄 إعادة فتح", key=f"btn_reopen_{t['id']}"):
-                                supabase.table("tasks").update({
-                                    "status": "Pending",
-                                    "started_by": None,
-                                    "completed_by": None,
-                                    "completed_at": None
-                                }).eq("id", t['id']).execute()
-                                st.success("Reopened.")
+                            if c7.button("🗑️", key=f"del_{t['id']}"):
+                                supabase.table("tasks").delete().eq("id", t['id']).execute()
                                 st.rerun()
-                        elif t_status == "In Progress":
-                            col_status.warning("In Progress" if not is_ar else "قيد التنفيذ")
-                            col_act1.write("—")
-                        else:
-                            col_status.info("Pending" if not is_ar else "معلقة")
-                            col_act1.write("—")
 
-                        if col_act2.button("🗑️ Delete" if not is_ar else "🗑️ حذف", key=f"btn_del_{t['id']}"):
-                            supabase.table("tasks").delete().eq("id", t['id']).execute()
-                            st.warning(f"Task #{t['id']} deleted.")
-                            st.rerun()
-
-                    st.caption(f"Total: {len(filtered_tasks)}")
+                    st.caption(f"{'إجمالي السجلات المعروضة:' if is_ar else 'Total displayed:'} {len(filtered_tasks)}")
                 else:
-                    st.info("No tasks found.")
+                    st.info("لا توجد نتائج مطابقة." if is_ar else "No matching records.")
             else:
-                st.info("Database is empty.")
-                
+                st.info("الأرشيف فارغ حالياً." if is_ar else "Archive is empty.")
         except Exception as e:
             st.error(f"Error loading archive: {e}")
