@@ -1,7 +1,8 @@
 import streamlit as st
 from supabase import create_client, Client
-from datetime import datetime, timedelta, timezone, date
+from datetime import datetime, timedelta, timezone
 from streamlit_autorefresh import st_autorefresh
+import pandas as pd
 
 # 1. Page Configuration
 st.set_page_config(page_title="Stan & Eval | Task Management", page_icon="📋", layout="wide")
@@ -148,7 +149,12 @@ for key, default in [
     if key not in st.session_state:
         st.session_state[key] = default
 
-is_editing_now = (st.session_state.editing_task_id is not None) or (st.session_state.editing_emp_user is not None) or st.session_state.show_add_user or st.session_state.show_change_pass
+is_editing_now = (
+    (st.session_state.editing_task_id is not None)
+    or (st.session_state.editing_emp_user is not None)
+    or st.session_state.show_add_user
+    or st.session_state.show_change_pass
+)
 if not is_editing_now:
     st_autorefresh(interval=10000, key="datarefresh")
 
@@ -170,7 +176,7 @@ except Exception as e:
     st.error(f"Database connection error: {e}")
     st.stop()
 
-ADMIN_USER = "Fadi"
+SUPER_ADMIN = "Fadi"
 GENERAL_LABEL = "عام"
 
 DAYS_OF_WEEK = {
@@ -195,24 +201,34 @@ def log_user_entry(username):
     except:
         pass
 
-def get_users_from_db():
+# جلب المستخدمين وكلمات المرور والصلاحيات
+def get_users_data():
     try:
         res = supabase.table("users").select("*").execute()
-        users_dict = {}
+        users_info = {}
         if res.data:
             sorted_rows = sorted(res.data, key=lambda x: x["username"].strip().lower())
             for row in sorted_rows:
-                users_dict[row["username"].strip()] = row["password"]
-        return users_dict
+                uname = row["username"].strip()
+                role_val = row.get("role") or ("Admin" if uname == SUPER_ADMIN else "Employee")
+                if uname == SUPER_ADMIN:
+                    role_val = "Admin"
+                users_info[uname] = {
+                    "password": row["password"],
+                    "role": role_val,
+                    "login_count": row.get("login_count") or 0,
+                    "last_login": row.get("last_login")
+                }
+        return users_info
     except:
-        return {"Fadi": "Fadi@1983"}
+        return {SUPER_ADMIN: {"password": "Fadi@1983", "role": "Admin", "login_count": 0, "last_login": None}}
 
 # محرك توليد المهام الأسبوعية والشهرية تلقائياً في موعدها
 def process_recurring_tasks(all_tasks_list):
     jordan_now = datetime.now(timezone.utc) + timedelta(hours=3)
     today_str = jordan_now.strftime("%Y-%m-%d")
-    current_weekday = jordan_now.strftime("%A")  # e.g., 'Wednesday'
-    current_day_of_month = str(jordan_now.day)   # e.g., '9'
+    current_weekday = jordan_now.strftime("%A")
+    current_day_of_month = str(jordan_now.day)
 
     triggered_any = False
     for t in all_tasks_list:
@@ -239,7 +255,7 @@ def process_recurring_tasks(all_tasks_list):
                 supabase.table("tasks").insert({
                     "title": new_title,
                     "assigned_to": t["assigned_to"],
-                    "created_by": t.get("created_by", ADMIN_USER),
+                    "created_by": t.get("created_by", SUPER_ADMIN),
                     "status": "Pending",
                     "task_type": "Daily"
                 }).execute()
@@ -249,17 +265,18 @@ def process_recurring_tasks(all_tasks_list):
                 pass
     return triggered_any
 
-current_users_db = get_users_from_db()
+users_db = get_users_data()
 
 # استرجاع الجلسة من الرابط
 query_params = st.query_params
 if "logged_user" in query_params and not st.session_state.authenticated:
     param_user = query_params["logged_user"]
-    if param_user in current_users_db:
+    if param_user in users_db:
         st.session_state.authenticated = True
         st.session_state.username = param_user
 
-EMPLOYEES_ONLY = [u for u in current_users_db.keys() if u != ADMIN_USER]
+ALL_USERS_LIST = list(users_db.keys())
+NON_SUPER_USERS = [u for u in ALL_USERS_LIST if u != SUPER_ADMIN]
 
 # دالة عرض بطاقة المهمة اليومية
 def render_daily_task_card(task, is_admin, current_user, is_ar, key_prefix):
@@ -271,14 +288,14 @@ def render_daily_task_card(task, is_admin, current_user, is_ar, key_prefix):
 
         utc_dt = datetime.fromisoformat(task['created_at'].replace('Z', '+00:00'))
         gmt3_dt = utc_dt + timedelta(hours=3)
-        formatted_date = gmt3_dt.strftime("%Y-%m-%d %H:%M")
+        formatted_date = gmt3_dt.strftime("%d-%m-%Y %H:%M")
 
         c_id.markdown(f"**#{task['id']}**")
 
         if is_admin and st.session_state.editing_task_id == task['id']:
             with st.form(key=f"edit_form_{key_prefix}_{task['id']}"):
                 new_title_input = st.text_input("Title", value=task['title'], label_visibility="collapsed")
-                assignee_opts = [GENERAL_LABEL] + EMPLOYEES_ONLY
+                assignee_opts = [GENERAL_LABEL] + ALL_USERS_LIST
                 curr_idx = assignee_opts.index(task['assigned_to'].strip()) if task['assigned_to'].strip() in assignee_opts else 0
                 new_assignee_input = st.selectbox("Assignee", assignee_opts, index=curr_idx, label_visibility="collapsed")
                 cs, cc = st.columns(2)
@@ -366,7 +383,16 @@ def render_schedule_rule_card(task, is_admin, is_ar, key_prefix):
             c_assignee.markdown(f"<span class='assignee-badge'>👤 {assignee_clean}</span>", unsafe_allow_html=True)
 
         last_trig = task.get("last_triggered")
-        c_last.caption(f"{'آخر توليد:' if is_ar else 'Last run:'}\n{last_trig if last_trig else '—'}")
+        if last_trig:
+            try:
+                dt_obj = datetime.strptime(str(last_trig), "%Y-%m-%d")
+                last_trig_fmt = dt_obj.strftime("%d-%m-%Y")
+            except:
+                last_trig_fmt = str(last_trig)
+        else:
+            last_trig_fmt = "—"
+
+        c_last.caption(f"{'آخر توليد:' if is_ar else 'Last run:'}\n{last_trig_fmt}")
 
         if is_admin:
             if c_del.button("🗑️", help="حذف القاعدة الدورية" if is_ar else "Delete Schedule", key=f"del_sched_{key_prefix}_{task['id']}"):
@@ -395,7 +421,7 @@ if not st.session_state.get("authenticated", False):
                 
                 if submit:
                     clean_user = username_input.strip()
-                    if clean_user in current_users_db and current_users_db[clean_user] == password_input:
+                    if clean_user in users_db and users_db[clean_user]["password"] == password_input:
                         st.session_state.authenticated = True
                         st.session_state.username = clean_user
                         st.query_params["logged_user"] = clean_user
@@ -408,8 +434,9 @@ if not st.session_state.get("authenticated", False):
 # --- لوحة التحكم الرئيسية (Main Dashboard) ---
 # ==========================================
 else:
-    is_admin = st.session_state.username == ADMIN_USER
     current_user = st.session_state.username
+    user_role = users_db.get(current_user, {}).get("role", "Employee")
+    is_admin = (user_role == "Admin") or (current_user == SUPER_ADMIN)
 
     top_c1, top_c2 = st.columns([4, 1])
     with top_c2:
@@ -459,49 +486,71 @@ else:
             st.session_state.show_add_user = False
             st.rerun()
 
-    # --- نافذة إدارة الموظفين للأدمن فقط ---
+    # --- نافذة إدارة الموظفين والصلاحيات للأدمن ---
     if is_admin and st.session_state.show_add_user:
-        with st.expander("👥 إدارة الموظفين والصلاحيات" if is_ar else "👥 Employee Management", expanded=True):
-            c_add, c_list = st.columns([1, 2])
+        with st.expander("👥 إدارة الموظفين والصلاحيات (ترقية لأدمن / تعديل / حذف)" if is_ar else "👥 Employee & Role Management", expanded=True):
+            c_add, c_list = st.columns([1, 2.3])
             with c_add:
                 st.markdown("**➕ إضافة موظف جديد**" if is_ar else "**➕ Add New Employee**")
                 with st.form("add_user_form"):
                     new_username = st.text_input("الاسم" if is_ar else "Username")
                     new_password = st.text_input("كلمة المرور" if is_ar else "Password", type="password")
+                    new_role = st.selectbox("الصلاحية" if is_ar else "Role", ["Employee", "Admin"])
                     if st.form_submit_button("إضافة" if is_ar else "Create", use_container_width=True):
                         clean_name = new_username.strip()
                         if not clean_name or not new_password.strip():
                             st.warning("يرجى تعبئة جميع الحقول.")
-                        elif clean_name in current_users_db:
+                        elif clean_name in users_db:
                             st.error("المستخدم موجود مسبقاً.")
                         else:
-                            supabase.table("users").insert({"username": clean_name, "password": new_password.strip(), "login_count": 0}).execute()
+                            supabase.table("users").insert({
+                                "username": clean_name,
+                                "password": new_password.strip(),
+                                "role": new_role,
+                                "login_count": 0
+                            }).execute()
                             st.success("تمت الإضافة!")
                             st.rerun()
+
             with c_list:
-                st.markdown("**🔑 قائمة الموظفين وكلمات المرور**" if is_ar else "**🔑 Users & Passwords**")
-                for uname, upass in current_users_db.items():
-                    cu, cp, ce, cd = st.columns([2, 2, 1, 1])
-                    cu.write(f"👤 **{uname}**")
+                st.markdown("**🔑 قائمة الموظفين والصلاحيات**" if is_ar else "**🔑 Users, Passwords & Roles**")
+                for uname, udata in users_db.items():
+                    upass = udata["password"]
+                    urole = udata["role"]
+                    cu, cp, cr, ce, cd = st.columns([1.8, 1.8, 1.3, 0.8, 0.8])
+                    
+                    role_badge = "🛡️ Admin" if urole == "Admin" else "👤 Employee"
+                    cu.write(f"**{uname}**")
                     cp.code(upass, language=None)
+                    cr.caption(role_badge)
+
                     if st.session_state.editing_emp_user == uname:
                         with st.form(key=f"edit_emp_form_{uname}"):
                             en = st.text_input("الاسم", value=uname, key=f"ni_{uname}")
                             ep = st.text_input("كلمة السر", value=upass, key=f"pi_{uname}")
+                            if uname != SUPER_ADMIN:
+                                er = st.selectbox("الصلاحية", ["Employee", "Admin"], index=0 if urole == "Employee" else 1, key=f"ri_{uname}")
+                            else:
+                                er = "Admin"
                             if st.form_submit_button("💾"):
-                                supabase.table("users").update({"username": en.strip(), "password": ep.strip()}).eq("username", uname).execute()
+                                supabase.table("users").update({
+                                    "username": en.strip(),
+                                    "password": ep.strip(),
+                                    "role": er
+                                }).eq("username", uname).execute()
                                 st.session_state.editing_emp_user = None
                                 st.rerun()
                     else:
-                        if ce.button("✏️", key=f"be_{uname}"):
+                        if ce.button("✏️", help="تعديل الاسم/كلمة السر/الصلاحية" if is_ar else "Edit User & Role", key=f"be_{uname}"):
                             st.session_state.editing_emp_user = uname
                             st.rerun()
-                    if uname != ADMIN_USER:
+
+                    if uname != SUPER_ADMIN:
                         if cd.button("🗑️", key=f"bd_{uname}"):
                             supabase.table("users").delete().eq("username", uname).execute()
                             st.rerun()
                     else:
-                        cd.caption("Admin")
+                        cd.caption("🔒")
 
     # --- نافذة تغيير كلمة السر الشخصية ---
     if st.session_state.show_change_pass:
@@ -512,7 +561,7 @@ else:
                 new_p = cp2.text_input("الجديدة" if is_ar else "New", type="password")
                 confirm_p = cp3.text_input("تأكيد الجديدة" if is_ar else "Confirm", type="password")
                 if st.form_submit_button("تحديث" if is_ar else "Update"):
-                    if current_p == current_users_db.get(current_user, "") and new_p.strip() and new_p == confirm_p:
+                    if current_p == users_db.get(current_user, {}).get("password", "") and new_p.strip() and new_p == confirm_p:
                         supabase.table("users").update({"password": new_p.strip()}).eq("username", current_user).execute()
                         st.success("تم التحديث بنجاح!")
                         st.session_state.show_change_pass = False
@@ -522,7 +571,7 @@ else:
 
     st.divider()
 
-    # --- القسم العلوي: للأدمن يظهر سجل الدخول + التعليمات، وللموظف تظهر التعليمات فقط ---
+    # --- القسم العلوي: للأدمن يظهر سجل الدخول (بصيغة يوم-شهر-سنة) + التعليمات، وللموظف التعليمات فقط ---
     try:
         settings_res = supabase.table("settings").select("*").eq("key", "instructions").execute()
         current_instructions = settings_res.data[0]["value"] if settings_res.data else "- متابعة المهام بانتظام."
@@ -532,37 +581,32 @@ else:
     if is_admin:
         top_sec_1, top_sec_2 = st.columns([1.2, 2.3])
         with top_sec_1:
-            try:
-                users_activity_res = supabase.table("users").select("username, login_count, last_login").execute()
-                if users_activity_res.data:
-                    st.markdown(f"**👥 {'سجل دخول الموظفين' if is_ar else 'Staff Activity Log'}**")
-                    th_user = "الموظف" if is_ar else "Staff"
-                    th_count = "الدخول" if is_ar else "Logins"
-                    th_last = "آخر ظهور" if is_ar else "Last Seen"
+            st.markdown(f"**👥 {'سجل دخول الموظفين' if is_ar else 'Staff Activity Log'}**")
+            th_user = "الموظف" if is_ar else "Staff"
+            th_count = "الدخول" if is_ar else "Logins"
+            th_last = "آخر ظهور" if is_ar else "Last Seen"
 
-                    rows_html = ""
-                    for u_row in users_activity_res.data:
-                        u_name = u_row.get("username", "")
-                        l_count = u_row.get("login_count") or 0
-                        last_l = u_row.get("last_login")
-                        if last_l:
-                            utc_dt = datetime.fromisoformat(last_l.replace('Z', '+00:00'))
-                            gmt3_dt = utc_dt + timedelta(hours=3)
-                            formatted_last = gmt3_dt.strftime("%m-%d %H:%M")
-                        else:
-                            formatted_last = "—"
-                        rows_html += f"<tr><td>{u_name}</td><td>{l_count}</td><td>{formatted_last}</td></tr>"
+            rows_html = ""
+            for u_name, u_info in users_db.items():
+                l_count = u_info.get("login_count", 0)
+                last_l = u_info.get("last_login")
+                if last_l:
+                    utc_dt = datetime.fromisoformat(last_l.replace('Z', '+00:00'))
+                    gmt3_dt = utc_dt + timedelta(hours=3)
+                    # اليوم - الشهر - السنة فقط
+                    formatted_last = gmt3_dt.strftime("%d-%m-%Y")
+                else:
+                    formatted_last = "—"
+                rows_html += f"<tr><td>{u_name}</td><td>{l_count}</td><td>{formatted_last}</td></tr>"
 
-                    st.markdown(f"""
-                        <div class="mini-table-container">
-                            <table class="mini-table">
-                                <thead><tr><th>{th_user}</th><th>{th_count}</th><th>{th_last}</th></tr></thead>
-                                <tbody>{rows_html}</tbody>
-                            </table>
-                        </div>
-                    """, unsafe_allow_html=True)
-            except:
-                pass
+            st.markdown(f"""
+                <div class="mini-table-container">
+                    <table class="mini-table">
+                        <thead><tr><th>{th_user}</th><th>{th_count}</th><th>{th_last}</th></tr></thead>
+                        <tbody>{rows_html}</tbody>
+                    </table>
+                </div>
+            """, unsafe_allow_html=True)
 
         with top_sec_2:
             st.markdown(f"**📌 {'لوحة الأوامر والتعليمات الإدارية' if is_ar else 'Administrative Directives'}**")
@@ -587,37 +631,43 @@ else:
         st.rerun()
 
     # ==========================================
-    # === العرض الرئيسي: المهام اليومية والأسبوعية والشهرية ===
+    # === العرض الرئيسي: المهام + لوحة الإنتاجية ===
     # ==========================================
     if st.session_state.view_mode == "main":
         # نموذج إضافة مهمة جديدة
         with st.container(border=True):
             st.markdown(f"**➕ {'إضافة مهمة / تكليف جديد' if is_ar else 'Assign New Task / Schedule'}**")
             
-            # اختيار نوع الجدول خارج الفورم ليتغير حقل التوقيت ديناميكياً
-            t_col1, t_col2, t_col3 = st.columns([1.5, 1.5, 2])
-            task_type_options = {
-                "Daily": "⚡ يومية / عادية" if is_ar else "⚡ Daily / Ad-hoc",
-                "Weekly": "📅 أسبوعية (تتكرر أسبوعياً)" if is_ar else "📅 Weekly Recurring",
-                "Monthly": "🗓️ شهرية (تتكرر شهرياً)" if is_ar else "🗓️ Monthly Recurring"
-            }
-            selected_type_label = t_col1.selectbox("نوع الجدول" if is_ar else "Schedule Type", list(task_type_options.values()))
-            selected_type_key = [k for k, v in task_type_options.items() if v == selected_type_label][0]
+            # الأدمن فقط يملك صلاحية إضافة مهام أسبوعية أو شهرية
+            if is_admin:
+                t_col1, t_col2, t_col3 = st.columns([1.5, 1.5, 2])
+                task_type_options = {
+                    "Daily": "⚡ يومية / عادية" if is_ar else "⚡ Daily / Ad-hoc",
+                    "Weekly": "📅 أسبوعية (تتكرر أسبوعياً)" if is_ar else "📅 Weekly Recurring",
+                    "Monthly": "🗓️ شهرية (تتكرر شهرياً)" if is_ar else "🗓️ Monthly Recurring"
+                }
+                selected_type_label = t_col1.selectbox("نوع الجدول" if is_ar else "Schedule Type", list(task_type_options.values()))
+                selected_type_key = [k for k, v in task_type_options.items() if v == selected_type_label][0]
 
-            schedule_day_val = ""
-            if selected_type_key == "Weekly":
-                day_display_map = { (v if is_ar else k): k for k, v in DAYS_OF_WEEK.items() }
-                chosen_day_label = t_col2.selectbox("يوم التكرار الأسبوعي" if is_ar else "Repeat Every", list(day_display_map.keys()))
-                schedule_day_val = day_display_map[chosen_day_label]
-            elif selected_type_key == "Monthly":
-                chosen_month_day = t_col2.selectbox("يوم التكرار الشهري" if is_ar else "Day of Month", [str(i) for i in range(1, 32)])
-                schedule_day_val = chosen_month_day
+                schedule_day_val = ""
+                if selected_type_key == "Weekly":
+                    day_display_map = { (v if is_ar else k): k for k, v in DAYS_OF_WEEK.items() }
+                    chosen_day_label = t_col2.selectbox("يوم التكرار الأسبوعي" if is_ar else "Repeat Every", list(day_display_map.keys()))
+                    schedule_day_val = day_display_map[chosen_day_label]
+                elif selected_type_key == "Monthly":
+                    chosen_month_day = t_col2.selectbox("يوم التكرار الشهري" if is_ar else "Day of Month", [str(i) for i in range(1, 32)])
+                    schedule_day_val = chosen_month_day
+                else:
+                    t_col2.text_input("التوقيت" if is_ar else "Timing", value="فوري / اليوم" if is_ar else "Immediate / Today", disabled=True)
+
+                assigned_user = t_col3.selectbox("المكلف بالعمل" if is_ar else "Assign To", [GENERAL_LABEL] + ALL_USERS_LIST)
             else:
-                t_col2.text_input("التوقيت" if is_ar else "Timing", value="فوري / اليوم" if is_ar else "Immediate / Today", disabled=True)
-
-            # إذا كان موظفاً عادياً يمكنه إسناد المهمة لنفسه أو للعامة، بينما الأدمن يسند للجميع
-            assignable_list = ([GENERAL_LABEL] + EMPLOYEES_ONLY) if is_admin else [current_user, GENERAL_LABEL]
-            assigned_user = t_col3.selectbox("المكلف بالعمل" if is_ar else "Assign To", assignable_list)
+                # الموظف العادي يضيف مهاماً يومية/عادية فقط لنفسه أو للعامة
+                selected_type_key = "Daily"
+                schedule_day_val = ""
+                t_col1, t_col2 = st.columns([1, 1])
+                t_col1.text_input("نوع المهمة" if is_ar else "Task Type", value="⚡ مهمة يومية" if is_ar else "⚡ Daily Task", disabled=True)
+                assigned_user = t_col2.selectbox("المكلف بالعمل" if is_ar else "Assign To", [current_user, GENERAL_LABEL])
 
             with st.form("add_task_form", clear_on_submit=True):
                 f_c1, f_c2 = st.columns([4, 1])
@@ -634,7 +684,7 @@ else:
                             "task_type": selected_type_key,
                             "schedule_day": schedule_day_val if schedule_day_val else None
                         }).execute()
-                        st.success("تمت إضافة التكليف بنجاح!")
+                        st.success("تمت إضافة المهمة بنجاح!")
                         st.rerun()
                     else:
                         st.warning("يرجى إدخال عنوان المهمة.")
@@ -655,14 +705,14 @@ else:
                         st.toast(f"🔔 تكليف جديد: '{new_task['title']}'", icon="📌")
                 st.session_state.last_seen_task_id = max_id
 
-            # --- تطبيق الخصوصية: الأدمن يرى الكل ويمكنه الفلترة، والموظف يرى جزئيته + العام فقط ---
+            # تطبيق الخصوصية: الأدمن يرى الكل ويمكنه الفلترة، والموظف يرى جزئيته + العام فقط
             visible_active_tasks = []
             if is_admin:
                 filter_col1, _ = st.columns([1.5, 3.5])
                 with filter_col1:
                     emp_filter = st.selectbox(
                         "🔍 تصفية حسب الموظف المكلف:" if is_ar else "🔍 Filter by Assignee:",
-                        ["الكل / All", GENERAL_LABEL] + EMPLOYEES_ONLY
+                        ["الكل / All", GENERAL_LABEL] + ALL_USERS_LIST
                     )
                 for t in all_tasks:
                     if t.get('status', 'Pending') not in ["Completed", "مكتملة"]:
@@ -676,25 +726,25 @@ else:
                         if t_assignee in [current_user, GENERAL_LABEL]:
                             visible_active_tasks.append(t)
 
-            # تقسيم المهام المرئية حسب نوع الجدول
             daily_tasks = [t for t in visible_active_tasks if (t.get('task_type') or 'Daily') == 'Daily']
             weekly_tasks = [t for t in visible_active_tasks if t.get('task_type') == 'Weekly']
             monthly_tasks = [t for t in visible_active_tasks if t.get('task_type') == 'Monthly']
 
             # شريط المؤشرات السريعة (KPIs)
             k1, k2, k3, k4 = st.columns(4)
-            k1.markdown(f"<div class='kpi-card'><div class='kpi-num'>{len(visible_active_tasks)}</div><div class='kpi-label'>{'إجمالي مهامك النشطة' if not is_admin and is_ar else ('إجمالي الأعمال النشطة' if is_ar else 'Total Active')}</div></div>", unsafe_allow_html=True)
+            k1.markdown(f"<div class='kpi-card'><div class='kpi-num'>{len(visible_active_tasks)}</div><div class='kpi-label'>{'إجمالي المهام النشطة' if is_ar else 'Total Active'}</div></div>", unsafe_allow_html=True)
             k2.markdown(f"<div class='kpi-card'><div class='kpi-num'>{len(daily_tasks)}</div><div class='kpi-label'>{'المهام اليومية' if is_ar else 'Daily Tasks'}</div></div>", unsafe_allow_html=True)
             k3.markdown(f"<div class='kpi-card'><div class='kpi-num'>{len(weekly_tasks)}</div><div class='kpi-label'>{'المجدولة أسبوعياً' if is_ar else 'Weekly Rules'}</div></div>", unsafe_allow_html=True)
             k4.markdown(f"<div class='kpi-card'><div class='kpi-num'>{len(monthly_tasks)}</div><div class='kpi-label'>{'المجدولة شهرياً' if is_ar else 'Monthly Rules'}</div></div>", unsafe_allow_html=True)
 
             st.write("")
 
-            # التبويبات الثلاثة المنظمة
-            tab_daily, tab_weekly, tab_monthly = st.tabs([
+            # التبويبات الأربعة: اليومية + الأسبوعية + الشهرية + إحصائيات الإنتاجية
+            tab_daily, tab_weekly, tab_monthly, tab_stats = st.tabs([
                 f"⚡ {'المهام اليومية' if is_ar else 'Daily Tasks'} ({len(daily_tasks)})",
-                f"📅 {'جدول الأعمال الأسبوعية' if is_ar else 'Weekly Schedule'} ({len(weekly_tasks)})",
-                f"🗓️ {'جدول الأعمال الشهرية' if is_ar else 'Monthly Schedule'} ({len(monthly_tasks)})"
+                f"📅 {'الأعمال الأسبوعية' if is_ar else 'Weekly Schedule'} ({len(weekly_tasks)})",
+                f"🗓️ {'الأعمال الشهرية' if is_ar else 'Monthly Schedule'} ({len(monthly_tasks)})",
+                f"📊 {'إحصائيات الإنتاجية' if is_ar else 'Productivity Stats'}"
             ])
 
             with tab_daily:
@@ -718,6 +768,70 @@ else:
                 else:
                     st.info("لا توجد أعمال شهرية مجدولة حالياً." if is_ar else "No monthly scheduled tasks.")
 
+            # ==========================================
+            # === تبويب إحصائيات الإنتاجية والرسوم البيانية ===
+            # ==========================================
+            with tab_stats:
+                st.subheader("📊 تقرير إنتاجية الموظفين" if is_ar else "📊 Employee Productivity Report")
+                
+                # حساب الإنتاجية من واقع قاعدة البيانات
+                completed_tasks_all = [t for t in all_tasks if t.get("status") in ["Completed", "مكتملة"]]
+                pending_or_prog_all = [t for t in all_tasks if t.get("status") not in ["Completed", "مكتملة"] and (t.get("task_type") or "Daily") == "Daily"]
+
+                if is_admin:
+                    # للأدمن: يعرض إنتاجية جميع الموظفين برسم بياني وجدول مقارن
+                    stats_rows = []
+                    for emp in ALL_USERS_LIST:
+                        done_count = sum(1 for t in completed_tasks_all if (t.get("completed_by") or "").strip() == emp)
+                        active_count = sum(1 for t in pending_or_prog_all if (t.get("assigned_to") or "").strip() == emp)
+                        stats_rows.append({
+                            "الموظف" if is_ar else "Employee": emp,
+                            "المهام المنجزة" if is_ar else "Completed Tasks": done_count,
+                            "المهام قيد العمل" if is_ar else "Active Tasks": active_count
+                        })
+
+                    df_stats = pd.DataFrame(stats_rows)
+                    if not df_stats.empty:
+                        col_chart, col_tbl = st.columns([1.6, 1.4])
+                        with col_chart:
+                            st.markdown(f"**📈 {'الرسم البياني لكمية الإنتاج (المهام المنجزة)' if is_ar else 'Completed Tasks Chart'}**")
+                            chart_df = df_stats.set_index("الموظف" if is_ar else "Employee")[[
+                                "المهام المنجزة" if is_ar else "Completed Tasks",
+                                "المهام قيد العمل" if is_ar else "Active Tasks"
+                            ]]
+                            st.bar_chart(chart_df, height=300)
+                        with col_tbl:
+                            st.markdown(f"**📋 {'جدول تفاصيل الإنتاجية' if is_ar else 'Productivity Table'}**")
+                            st.dataframe(df_stats, use_container_width=True, hide_index=True)
+                else:
+                    # للموظف: يعرض جدولاً ورسمياً بيانياً خاصاً بإنتاجيته الشخصية فقط
+                    my_done = [t for t in completed_tasks_all if (t.get("completed_by") or "").strip() == current_user]
+                    my_active = [t for t in pending_or_prog_all if (t.get("assigned_to") or "").strip() == current_user]
+
+                    m1, m2 = st.columns(2)
+                    m1.markdown(f"<div class='kpi-card'><div class='kpi-num'>{len(my_done)}</div><div class='kpi-label'>{'إجمالي مهامك المنجزة' if is_ar else 'Your Completed Tasks'}</div></div>", unsafe_allow_html=True)
+                    m2.markdown(f"<div class='kpi-card'><div class='kpi-num'>{len(my_active)}</div><div class='kpi-label'>{'مهامك الحالية قيد التنفيذ' if is_ar else 'Your Active Tasks'}</div></div>", unsafe_allow_html=True)
+                    
+                    st.write("")
+                    if my_done:
+                        st.markdown(f"**✅ {'سجل أعمالك المنجزة' if is_ar else 'Your Completed Work Log'}**")
+                        my_done_rows = []
+                        for t in my_done:
+                            comp_raw = t.get("completed_at")
+                            if comp_raw:
+                                c_dt = datetime.fromisoformat(comp_raw.replace('Z', '+00:00')) + timedelta(hours=3)
+                                c_date_str = c_dt.strftime("%d-%m-%Y")
+                            else:
+                                c_date_str = "—"
+                            my_done_rows.append({
+                                "رقم المهمة" if is_ar else "ID": f"#{t['id']}",
+                                "المهمة المنجزة" if is_ar else "Task": t["title"],
+                                "تاريخ الإنجاز" if is_ar else "Completion Date": c_date_str
+                            })
+                        st.dataframe(pd.DataFrame(my_done_rows), use_container_width=True, hide_index=True)
+                    else:
+                        st.info("لم تقم بإنجاز أي مهمة بعد." if is_ar else "No completed tasks recorded yet.")
+
         except Exception as e:
             st.error(f"Error fetching tasks: {e}")
 
@@ -736,7 +850,7 @@ else:
                 search_query = col_s.text_input("🔍 بحث في العنوان..." if is_ar else "🔍 Search...", "")
                 status_filter = col_st.selectbox("الحالة" if is_ar else "Status", ["All", "Pending", "In Progress", "Completed"])
                 type_filter = col_ty.selectbox("النوع" if is_ar else "Type", ["All", "Daily", "Weekly", "Monthly"])
-                emp_filter = col_em.selectbox("المكلف" if is_ar else "Assignee", ["All", GENERAL_LABEL] + EMPLOYEES_ONLY)
+                emp_filter = col_em.selectbox("المكلف" if is_ar else "Assignee", ["All", GENERAL_LABEL] + ALL_USERS_LIST)
 
                 filtered_tasks = []
                 for t in all_tasks:
@@ -756,7 +870,7 @@ else:
                         with st.container(border=True):
                             c1, c2, c3, c4, c5, c6, c7 = st.columns([0.9, 3, 2, 2.5, 1.5, 1.2, 1])
                             utc_dt = datetime.fromisoformat(t['created_at'].replace('Z', '+00:00'))
-                            created_date = (utc_dt + timedelta(hours=3)).strftime("%Y-%m-%d %H:%M")
+                            created_date = (utc_dt + timedelta(hours=3)).strftime("%d-%m-%Y %H:%M")
 
                             c1.markdown(f"**#{t['id']}**\n`{type_badges.get(t.get('task_type') or 'Daily', '⚡')}`")
                             c2.write(t['title'])
@@ -767,7 +881,7 @@ else:
                                 details.append(f"⏳ بدأها: **{t['started_by']}**")
                             if t.get('completed_by') and t.get('completed_at'):
                                 comp_dt = datetime.fromisoformat(t['completed_at'].replace('Z', '+00:00')) + timedelta(hours=3)
-                                details.append(f"✅ أنجزها: **{t['completed_by']}**\n🕒 {comp_dt.strftime('%Y-%m-%d %H:%M')}")
+                                details.append(f"✅ أنجزها: **{t['completed_by']}**\n🕒 {comp_dt.strftime('%d-%m-%Y %H:%M')}")
                             c4.markdown("\n".join(details) if details else "—")
 
                             t_status = t.get('status', 'Pending')
