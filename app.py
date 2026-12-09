@@ -144,6 +144,7 @@ for key, default in [
     ("show_change_pass", False),
     ("show_add_user", False),
     ("editing_task_id", None),
+    ("editing_sched_id", None),
     ("editing_emp_user", None)
 ]:
     if key not in st.session_state:
@@ -151,6 +152,7 @@ for key, default in [
 
 is_editing_now = (
     (st.session_state.editing_task_id is not None)
+    or (st.session_state.editing_sched_id is not None)
     or (st.session_state.editing_emp_user is not None)
     or st.session_state.show_add_user
     or st.session_state.show_change_pass
@@ -201,7 +203,6 @@ def log_user_entry(username):
     except:
         pass
 
-# جلب المستخدمين وكلمات المرور والصلاحيات
 def get_users_data():
     try:
         res = supabase.table("users").select("*").execute()
@@ -222,6 +223,20 @@ def get_users_data():
         return users_info
     except:
         return {SUPER_ADMIN: {"password": "Fadi@1983", "role": "Admin", "login_count": 0, "last_login": None}}
+
+# توليد نسخة يومية من قاعدة أسبوعية أو شهرية
+def spawn_daily_from_rule(rule_task, today_str):
+    t_type = rule_task.get("task_type")
+    prefix_tag = "[أسبوعي]" if t_type == "Weekly" else "[شهري]"
+    new_title = f"{prefix_tag} {rule_task['title']}"
+    supabase.table("tasks").insert({
+        "title": new_title,
+        "assigned_to": rule_task["assigned_to"],
+        "created_by": rule_task.get("created_by", SUPER_ADMIN),
+        "status": "Pending",
+        "task_type": "Daily"
+    }).execute()
+    supabase.table("tasks").update({"last_triggered": today_str}).eq("id", rule_task["id"]).execute()
 
 # محرك توليد المهام الأسبوعية والشهرية تلقائياً في موعدها
 def process_recurring_tasks(all_tasks_list):
@@ -249,17 +264,8 @@ def process_recurring_tasks(all_tasks_list):
             should_trigger = True
 
         if should_trigger:
-            prefix_tag = "[أسبوعي]" if t_type == "Weekly" else "[شهري]"
-            new_title = f"{prefix_tag} {t['title']}"
             try:
-                supabase.table("tasks").insert({
-                    "title": new_title,
-                    "assigned_to": t["assigned_to"],
-                    "created_by": t.get("created_by", SUPER_ADMIN),
-                    "status": "Pending",
-                    "task_type": "Daily"
-                }).execute()
-                supabase.table("tasks").update({"last_triggered": today_str}).eq("id", t["id"]).execute()
+                spawn_daily_from_rule(t, today_str)
                 triggered_any = True
             except:
                 pass
@@ -276,7 +282,6 @@ if "logged_user" in query_params and not st.session_state.authenticated:
         st.session_state.username = param_user
 
 ALL_USERS_LIST = list(users_db.keys())
-NON_SUPER_USERS = [u for u in ALL_USERS_LIST if u != SUPER_ADMIN]
 
 # دالة عرض بطاقة المهمة اليومية
 def render_daily_task_card(task, is_admin, current_user, is_ar, key_prefix):
@@ -357,47 +362,94 @@ def render_daily_task_card(task, is_admin, current_user, is_ar, key_prefix):
                 }).eq("id", task['id']).execute()
                 st.rerun()
 
-# دالة عرض بطاقة القاعدة الدورية (أسبوعية أو شهرية)
+# دالة عرض وتعديل بطاقة القاعدة الدورية (أسبوعية أو شهرية)
 def render_schedule_rule_card(task, is_admin, is_ar, key_prefix):
     with st.container(border=True):
-        if is_admin:
-            c_id, c_title, c_sched, c_assignee, c_last, c_del = st.columns([0.7, 3.5, 2, 1.8, 1.8, 1])
+        # وضع التعديل للأدمن
+        if is_admin and st.session_state.editing_sched_id == task['id']:
+            with st.form(key=f"edit_sched_form_{key_prefix}_{task['id']}"):
+                ec1, ec2, ec3, ec4 = st.columns([3, 1.5, 1.5, 1])
+                new_title = ec1.text_input("عنوان المهمة" if is_ar else "Title", value=task['title'])
+
+                t_type = task.get("task_type")
+                curr_sched = str(task.get("schedule_day") or "")
+                if t_type == "Weekly":
+                    day_display_map = { (v if is_ar else k): k for k, v in DAYS_OF_WEEK.items() }
+                    day_labels = list(day_display_map.keys())
+                    curr_label = DAYS_OF_WEEK.get(curr_sched, curr_sched) if is_ar else curr_sched
+                    idx_day = day_labels.index(curr_label) if curr_label in day_labels else 0
+                    chosen_day_lbl = ec2.selectbox("يوم الأسبوع" if is_ar else "Day", day_labels, index=idx_day)
+                    new_sched_day = day_display_map[chosen_day_lbl]
+                else:
+                    month_days = [str(i) for i in range(1, 32)]
+                    idx_m = month_days.index(curr_sched) if curr_sched in month_days else 0
+                    new_sched_day = ec2.selectbox("يوم الشهر" if is_ar else "Day of Month", month_days, index=idx_m)
+
+                assignee_opts = [GENERAL_LABEL] + ALL_USERS_LIST
+                curr_ass_idx = assignee_opts.index(task['assigned_to'].strip()) if task['assigned_to'].strip() in assignee_opts else 0
+                new_assignee = ec3.selectbox("المكلف" if is_ar else "Assignee", assignee_opts, index=curr_ass_idx)
+
+                ec4.write("")
+                cs, cc = ec4.columns(2)
+                if cs.form_submit_button("💾"):
+                    if new_title.strip():
+                        supabase.table("tasks").update({
+                            "title": new_title.strip(),
+                            "schedule_day": new_sched_day,
+                            "assigned_to": new_assignee
+                        }).eq("id", task['id']).execute()
+                        st.session_state.editing_sched_id = None
+                        st.rerun()
+                if cc.form_submit_button("❌"):
+                    st.session_state.editing_sched_id = None
+                    st.rerun()
         else:
-            c_id, c_title, c_sched, c_assignee, c_last = st.columns([0.7, 4, 2.2, 2, 2])
+            if is_admin:
+                c_id, c_title, c_sched, c_assignee, c_last, c_edit, c_run, c_del = st.columns([0.6, 3.2, 1.8, 1.6, 1.4, 0.7, 0.7, 0.7])
+            else:
+                c_id, c_title, c_sched, c_assignee, c_last = st.columns([0.7, 4, 2.2, 2, 2])
 
-        c_id.markdown(f"**#{task['id']}**")
-        c_title.markdown(f"**{task['title']}**")
+            c_id.markdown(f"**#{task['id']}**")
+            c_title.markdown(f"**{task['title']}**")
 
-        sched_day = str(task.get("schedule_day") or "")
-        if task.get("task_type") == "Weekly":
-            day_label = DAYS_OF_WEEK.get(sched_day, sched_day) if is_ar else sched_day
-            c_sched.info(f"📅 {'كل يوم:' if is_ar else 'Every:'} **{day_label}**")
-        else:
-            c_sched.info(f"🗓️ {'يوم' if is_ar else 'Day'} **{sched_day}** {'من كل شهر' if is_ar else 'of month'}")
+            sched_day = str(task.get("schedule_day") or "")
+            if task.get("task_type") == "Weekly":
+                day_label = DAYS_OF_WEEK.get(sched_day, sched_day) if is_ar else sched_day
+                c_sched.info(f"📅 {'كل يوم:' if is_ar else 'Every:'} **{day_label}**")
+            else:
+                c_sched.info(f"🗓️ {'يوم' if is_ar else 'Day'} **{sched_day}** {'من كل شهر' if is_ar else 'of month'}")
 
-        assignee_clean = task['assigned_to'].strip()
-        if assignee_clean in ["عام", "General"]:
-            label_gen = "🌐 مهمّة عامة" if is_ar else "🌐 General"
-            c_assignee.markdown(f"<span class='general-badge'>{label_gen}</span>", unsafe_allow_html=True)
-        else:
-            c_assignee.markdown(f"<span class='assignee-badge'>👤 {assignee_clean}</span>", unsafe_allow_html=True)
+            assignee_clean = task['assigned_to'].strip()
+            if assignee_clean in ["عام", "General"]:
+                label_gen = "🌐 مهمّة عامة" if is_ar else "🌐 General"
+                c_assignee.markdown(f"<span class='general-badge'>{label_gen}</span>", unsafe_allow_html=True)
+            else:
+                c_assignee.markdown(f"<span class='assignee-badge'>👤 {assignee_clean}</span>", unsafe_allow_html=True)
 
-        last_trig = task.get("last_triggered")
-        if last_trig:
-            try:
-                dt_obj = datetime.strptime(str(last_trig), "%Y-%m-%d")
-                last_trig_fmt = dt_obj.strftime("%d-%m-%Y")
-            except:
-                last_trig_fmt = str(last_trig)
-        else:
-            last_trig_fmt = "—"
+            last_trig = task.get("last_triggered")
+            if last_trig:
+                try:
+                    dt_obj = datetime.strptime(str(last_trig), "%Y-%m-%d")
+                    last_trig_fmt = dt_obj.strftime("%d-%m-%Y")
+                except:
+                    last_trig_fmt = str(last_trig)
+            else:
+                last_trig_fmt = "—"
 
-        c_last.caption(f"{'آخر توليد:' if is_ar else 'Last run:'}\n{last_trig_fmt}")
+            c_last.caption(f"{'آخر توليد:' if is_ar else 'Last run:'}\n{last_trig_fmt}")
 
-        if is_admin:
-            if c_del.button("🗑️", help="حذف القاعدة الدورية" if is_ar else "Delete Schedule", key=f"del_sched_{key_prefix}_{task['id']}"):
-                supabase.table("tasks").delete().eq("id", task['id']).execute()
-                st.rerun()
+            if is_admin:
+                if c_edit.button("✏️", help="تعديل القاعدة الدورية" if is_ar else "Edit Schedule", key=f"edit_sched_{key_prefix}_{task['id']}"):
+                    st.session_state.editing_sched_id = task['id']
+                    st.rerun()
+                if c_run.button("⚡", help="إرسال نسخة للمهام اليومية الآن" if is_ar else "Trigger Now", key=f"run_sched_{key_prefix}_{task['id']}"):
+                    jordan_today = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime("%Y-%m-%d")
+                    spawn_daily_from_rule(task, jordan_today)
+                    st.toast("✅ تم إرسال المهمة إلى قائمة المهام اليومية!" if is_ar else "✅ Task sent to Daily board!")
+                    st.rerun()
+                if c_del.button("🗑️", help="حذف القاعدة الدورية" if is_ar else "Delete Schedule", key=f"del_sched_{key_prefix}_{task['id']}"):
+                    supabase.table("tasks").delete().eq("id", task['id']).execute()
+                    st.rerun()
 
 # ==========================================
 # --- شاشة تسجيل الدخول (Login Screen) ---
@@ -532,12 +584,21 @@ else:
                                 er = st.selectbox("الصلاحية", ["Employee", "Admin"], index=0 if urole == "Employee" else 1, key=f"ri_{uname}")
                             else:
                                 er = "Admin"
-                            if st.form_submit_button("💾"):
-                                supabase.table("users").update({
-                                    "username": en.strip(),
-                                    "password": ep.strip(),
-                                    "role": er
-                                }).eq("username", uname).execute()
+                            cs_u, cc_u = st.columns(2)
+                            if cs_u.form_submit_button("💾"):
+                                new_u_clean = en.strip()
+                                if new_u_clean:
+                                    supabase.table("users").update({
+                                        "username": new_u_clean,
+                                        "password": ep.strip(),
+                                        "role": er
+                                    }).eq("username", uname).execute()
+                                    if new_u_clean != uname:
+                                        supabase.table("tasks").update({"assigned_to": new_u_clean}).eq("assigned_to", uname).execute()
+                                        supabase.table("tasks").update({"completed_by": new_u_clean}).eq("completed_by", uname).execute()
+                                    st.session_state.editing_emp_user = None
+                                    st.rerun()
+                            if cc_u.form_submit_button("❌"):
                                 st.session_state.editing_emp_user = None
                                 st.rerun()
                     else:
@@ -571,7 +632,7 @@ else:
 
     st.divider()
 
-    # --- القسم العلوي: للأدمن يظهر سجل الدخول (بصيغة يوم-شهر-سنة) + التعليمات، وللموظف التعليمات فقط ---
+    # --- القسم العلوي: للأدمن يظهر سجل الدخول + التعليمات، وللموظف التعليمات فقط ---
     try:
         settings_res = supabase.table("settings").select("*").eq("key", "instructions").execute()
         current_instructions = settings_res.data[0]["value"] if settings_res.data else "- متابعة المهام بانتظام."
@@ -593,7 +654,6 @@ else:
                 if last_l:
                     utc_dt = datetime.fromisoformat(last_l.replace('Z', '+00:00'))
                     gmt3_dt = utc_dt + timedelta(hours=3)
-                    # اليوم - الشهر - السنة فقط
                     formatted_last = gmt3_dt.strftime("%d-%m-%Y")
                 else:
                     formatted_last = "—"
@@ -634,11 +694,9 @@ else:
     # === العرض الرئيسي: المهام + لوحة الإنتاجية ===
     # ==========================================
     if st.session_state.view_mode == "main":
-        # نموذج إضافة مهمة جديدة
         with st.container(border=True):
             st.markdown(f"**➕ {'إضافة مهمة / تكليف جديد' if is_ar else 'Assign New Task / Schedule'}**")
             
-            # الأدمن فقط يملك صلاحية إضافة مهام أسبوعية أو شهرية
             if is_admin:
                 t_col1, t_col2, t_col3 = st.columns([1.5, 1.5, 2])
                 task_type_options = {
@@ -662,7 +720,6 @@ else:
 
                 assigned_user = t_col3.selectbox("المكلف بالعمل" if is_ar else "Assign To", [GENERAL_LABEL] + ALL_USERS_LIST)
             else:
-                # الموظف العادي يضيف مهاماً يومية/عادية فقط لنفسه أو للعامة
                 selected_type_key = "Daily"
                 schedule_day_val = ""
                 t_col1, t_col2 = st.columns([1, 1])
@@ -689,7 +746,6 @@ else:
                     else:
                         st.warning("يرجى إدخال عنوان المهمة.")
 
-        # جلب جميع المهام وتشغيل محرك التكرار التلقائي
         try:
             response = supabase.table("tasks").select("*").order("id", desc=True).execute()
             all_tasks = response.data or []
@@ -705,7 +761,6 @@ else:
                         st.toast(f"🔔 تكليف جديد: '{new_task['title']}'", icon="📌")
                 st.session_state.last_seen_task_id = max_id
 
-            # تطبيق الخصوصية: الأدمن يرى الكل ويمكنه الفلترة، والموظف يرى جزئيته + العام فقط
             visible_active_tasks = []
             if is_admin:
                 filter_col1, _ = st.columns([1.5, 3.5])
@@ -730,7 +785,6 @@ else:
             weekly_tasks = [t for t in visible_active_tasks if t.get('task_type') == 'Weekly']
             monthly_tasks = [t for t in visible_active_tasks if t.get('task_type') == 'Monthly']
 
-            # شريط المؤشرات السريعة (KPIs)
             k1, k2, k3, k4 = st.columns(4)
             k1.markdown(f"<div class='kpi-card'><div class='kpi-num'>{len(visible_active_tasks)}</div><div class='kpi-label'>{'إجمالي المهام النشطة' if is_ar else 'Total Active'}</div></div>", unsafe_allow_html=True)
             k2.markdown(f"<div class='kpi-card'><div class='kpi-num'>{len(daily_tasks)}</div><div class='kpi-label'>{'المهام اليومية' if is_ar else 'Daily Tasks'}</div></div>", unsafe_allow_html=True)
@@ -739,7 +793,6 @@ else:
 
             st.write("")
 
-            # التبويبات الأربعة: اليومية + الأسبوعية + الشهرية + إحصائيات الإنتاجية
             tab_daily, tab_weekly, tab_monthly, tab_stats = st.tabs([
                 f"⚡ {'المهام اليومية' if is_ar else 'Daily Tasks'} ({len(daily_tasks)})",
                 f"📅 {'الأعمال الأسبوعية' if is_ar else 'Weekly Schedule'} ({len(weekly_tasks)})",
@@ -774,12 +827,10 @@ else:
             with tab_stats:
                 st.subheader("📊 تقرير إنتاجية الموظفين" if is_ar else "📊 Employee Productivity Report")
                 
-                # حساب الإنتاجية من واقع قاعدة البيانات
                 completed_tasks_all = [t for t in all_tasks if t.get("status") in ["Completed", "مكتملة"]]
                 pending_or_prog_all = [t for t in all_tasks if t.get("status") not in ["Completed", "مكتملة"] and (t.get("task_type") or "Daily") == "Daily"]
 
                 if is_admin:
-                    # للأدمن: يعرض إنتاجية جميع الموظفين برسم بياني وجدول مقارن
                     stats_rows = []
                     for emp in ALL_USERS_LIST:
                         done_count = sum(1 for t in completed_tasks_all if (t.get("completed_by") or "").strip() == emp)
@@ -804,7 +855,6 @@ else:
                             st.markdown(f"**📋 {'جدول تفاصيل الإنتاجية' if is_ar else 'Productivity Table'}**")
                             st.dataframe(df_stats, use_container_width=True, hide_index=True)
                 else:
-                    # للموظف: يعرض جدولاً ورسمياً بيانياً خاصاً بإنتاجيته الشخصية فقط
                     my_done = [t for t in completed_tasks_all if (t.get("completed_by") or "").strip() == current_user]
                     my_active = [t for t in pending_or_prog_all if (t.get("assigned_to") or "").strip() == current_user]
 
